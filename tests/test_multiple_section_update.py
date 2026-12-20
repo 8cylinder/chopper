@@ -80,7 +80,7 @@ class TestMultipleSectionUpdate:
             warn=False,
             update=False,
         )
-        assert result is True
+        assert result
 
         # Verify files were created
         css_file = self.css_dir / "test.css"
@@ -133,7 +133,7 @@ class TestMultipleSectionUpdate:
                 warn=True,
                 update=True,
             )
-            assert result is True
+            assert result
 
             # Should have prompted 3 times (once for each modified section)
             assert mock_prompt.call_count == 3
@@ -222,7 +222,7 @@ class TestMultipleSectionUpdate:
                 warn=True,
                 update=True,
             )
-            assert result is True
+            assert result
 
         updated_content = chopper_file.read_text()
         updated_lines = updated_content.splitlines()
@@ -340,7 +340,7 @@ class TestMultipleSectionUpdate:
                 warn=True,
                 update=True,
             )
-            assert result is True
+            assert result
 
         updated_content = chopper_file.read_text()
 

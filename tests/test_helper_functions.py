@@ -1,15 +1,9 @@
-"""
-Unit tests for refactored helper functions in chopper.
+"""Unit tests for chopper's filesystem and path helpers."""
 
-These tests focus on individual helper functions extracted during
-refactoring to ensure they work correctly in isolation.
-"""
-
-import io
+import stat
 import sys
-import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -17,510 +11,243 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from chopper.chopper import (
+    DifferenceDecision,
     ParsedData,
+    atomic_write_text,
     handle_file_difference,
-    open_file_for_write,
-    read_file_content,
+    resolve_output_path,
     validate_and_resolve_output_path,
 )
 
 
+def make_block(path: str, base_path: str) -> ParsedData:
+    return ParsedData(
+        path=path,
+        file_type="css",
+        base_path=base_path,
+        source_file="test.chopper.html",
+        tag="style",
+        start=(1, 0),
+        end=(5, 0),
+        content="",
+        comment_open="",
+        comment_close="",
+    )
+
+
 class TestValidateAndResolveOutputPath:
-    """Test validate_and_resolve_output_path() function."""
+    """Test output path resolution and containment checks."""
 
     def test_no_path_returns_success_with_none(self):
-        """Test that empty path returns success but no resolved path."""
-        block = ParsedData(
-            path="",
-            file_type="css",
-            base_path="/tmp/output",
-            source_file="test.chopper.html",
-            tag="style",
-            start=(1, 0),
-            end=(5, 0),
-            content="",
-            comment_open="",
-            comment_close="",
-        )
+        block = make_block("", "/tmp/output")
         is_valid, resolved_path, error_msg = validate_and_resolve_output_path(block)
         assert is_valid is True
         assert resolved_path is None
         assert error_msg == ""
 
-    def test_valid_simple_path(self):
-        """Test that valid simple path resolves correctly."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            block = ParsedData(
-                path="styles/main.css",
-                file_type="css",
-                base_path=tmpdir,
-                source_file="test.chopper.html",
-                tag="style",
-                start=(1, 0),
-                end=(5, 0),
-                content="",
-                comment_open="",
-                comment_close="",
-            )
-            is_valid, resolved_path, error_msg = validate_and_resolve_output_path(block)
-            assert is_valid is True
-            assert resolved_path == Path(tmpdir) / "styles/main.css"
-            assert error_msg == ""
-
-    def test_path_traversal_blocked(self):
-        """Test that path traversal attempts are blocked."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            block = ParsedData(
-                path="../../../etc/passwd",
-                file_type="",
-                base_path=tmpdir,
-                source_file="test.chopper.html",
-                tag="style",
-                start=(1, 0),
-                end=(5, 0),
-                content="",
-                comment_open="",
-                comment_close="",
-            )
-            is_valid, resolved_path, error_msg = validate_and_resolve_output_path(block)
-            assert is_valid is False
-            assert resolved_path is None
-            assert "outside allowed directory" in error_msg
-
-    def test_absolute_path_blocked(self):
-        """Test that absolute paths trying to escape are blocked."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            block = ParsedData(
-                path="/etc/passwd",
-                file_type="",
-                base_path=tmpdir,
-                source_file="test.chopper.html",
-                tag="style",
-                start=(1, 0),
-                end=(5, 0),
-                content="",
-                comment_open="",
-                comment_close="",
-            )
-            is_valid, resolved_path, error_msg = validate_and_resolve_output_path(block)
-            # On Unix, /etc/passwd won't be under tmpdir
-            # On Windows, different drive letters won't be under tmpdir
-            # Both should be blocked
-            assert is_valid is False
-            assert resolved_path is None
-            assert "outside allowed directory" in error_msg
-
-    def test_valid_nested_path(self):
-        """Test that valid nested paths work correctly."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            block = ParsedData(
-                path="deep/nested/dir/file.js",
-                file_type="js",
-                base_path=tmpdir,
-                source_file="test.chopper.html",
-                tag="script",
-                start=(1, 0),
-                end=(5, 0),
-                content="",
-                comment_open="",
-                comment_close="",
-            )
-            is_valid, resolved_path, error_msg = validate_and_resolve_output_path(block)
-            assert is_valid is True
-            assert resolved_path == Path(tmpdir) / "deep/nested/dir/file.js"
-            assert error_msg == ""
-
-
-class TestOpenFileForWrite:
-    """Test open_file_for_write() function."""
-
-    def test_create_new_file(self):
-        """Test opening a new file for writing."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            file_path = Path(tmpdir) / "new_file.txt"
-            handle, is_new, error_msg = open_file_for_write(file_path, False)
-
-            assert handle is not None
-            assert is_new is True
-            assert error_msg == ""
-            handle.close()
-
-    def test_open_existing_file(self):
-        """Test opening an existing file for writing."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            file_path = Path(tmpdir) / "existing.txt"
-            file_path.write_text("existing content")
-
-            handle, is_new, error_msg = open_file_for_write(file_path, False)
-
-            assert handle is not None
-            assert is_new is False
-            assert error_msg == ""
-            handle.close()
-
-    def test_warn_mode_file_does_not_exist(self):
-        """Test warn mode when file doesn't exist."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            file_path = Path(tmpdir) / "nonexistent.txt"
-            handle, is_new, error_msg = open_file_for_write(file_path, True)
-
-            assert handle is None
-            assert is_new is False
-            assert error_msg == "DOES_NOT_EXIST"
-
-    def test_warn_mode_file_exists(self):
-        """Test warn mode when file exists."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            file_path = Path(tmpdir) / "existing.txt"
-            file_path.write_text("content")
-
-            handle, is_new, error_msg = open_file_for_write(file_path, True)
-
-            assert handle is not None
-            assert is_new is False
-            assert error_msg == ""
-            handle.close()
-
-    def test_is_directory_error(self):
-        """Test that trying to open a directory returns error."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dir_path = Path(tmpdir) / "subdir"
-            dir_path.mkdir()
-
-            handle, is_new, error_msg = open_file_for_write(dir_path, False)
-
-            assert handle is None
-            assert is_new is False
-            assert "Destination is a directory" in error_msg
-
-    def test_permission_error(self):
-        """Test handling of permission errors."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            file_path = Path(tmpdir) / "readonly.txt"
-            file_path.write_text("content")
-            file_path.chmod(0o444)  # Read-only
-
-            try:
-                handle, _is_new, error_msg = open_file_for_write(file_path, False)
-
-                # Behavior depends on OS/permissions
-                # If we got a handle, close it
-                if handle:
-                    handle.close()
-                else:
-                    assert "Permission denied" in error_msg or "OS error" in error_msg
-            finally:
-                # Restore permissions for cleanup
-                file_path.chmod(0o644)
-
-    def test_nonexistent_parent_directory(self):
-        """Test opening file in non-existent directory."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            file_path = Path(tmpdir) / "nonexistent_dir" / "subdir" / "file.txt"
-            handle, is_new, error_msg = open_file_for_write(file_path, False)
-
-            assert handle is None
-            assert is_new is False
-            assert "File not found" in error_msg or "No such file" in error_msg
-
-
-class TestReadFileContent:
-    """Test read_file_content() function."""
-
-    def test_read_normal_file(self):
-        """Test reading content from normal file handle."""
-        content = "Hello, world!\nThis is a test."
-        f = io.StringIO(content)
-
-        result, error_msg = read_file_content(f)
-
-        assert result == content
+    def test_valid_simple_path(self, tmp_path):
+        is_valid, resolved, error_msg = resolve_output_path(
+            "styles/main.css",
+            str(tmp_path),
+        )
+        assert is_valid is True
+        assert resolved == tmp_path / "styles/main.css"
         assert error_msg == ""
 
-    def test_read_empty_file(self):
-        """Test reading empty file."""
-        f = io.StringIO("")
+    def test_path_traversal_blocked(self, tmp_path):
+        is_valid, resolved, error_msg = resolve_output_path(
+            "../../../etc/passwd",
+            str(tmp_path),
+        )
+        assert is_valid is False
+        assert resolved is None
+        assert "outside allowed directory" in error_msg
 
-        result, error_msg = read_file_content(f)
+    def test_absolute_path_blocked(self, tmp_path):
+        is_valid, resolved, error_msg = resolve_output_path(
+            "/etc/passwd",
+            str(tmp_path),
+        )
+        assert is_valid is False
+        assert resolved is None
+        assert "outside allowed directory" in error_msg
 
-        assert result == ""
-        assert error_msg == ""
+    def test_missing_base_directory_is_rejected(self, tmp_path):
+        is_valid, resolved, error_msg = resolve_output_path(
+            "style.css",
+            str(tmp_path / "missing"),
+        )
+        assert is_valid is False
+        assert resolved is None
+        assert "not a directory" in error_msg
 
-    def test_unsupported_operation(self):
-        """Test handling of UnsupportedOperation (write-only file)."""
-        # Create a write-only file handle
-        f = io.StringIO()
-        f.close()  # Closed file raises different exception
-        # Better: use a mock
-        mock_file = MagicMock()
-        mock_file.read.side_effect = io.UnsupportedOperation("not readable")
+    def test_unconfigured_base_directory_is_rejected(self, tmp_path):
+        is_valid, resolved, _ = resolve_output_path("style.css", "")
+        assert is_valid is False
+        assert resolved is None
 
-        result, error_msg = read_file_content(mock_file)
+    def test_existing_destination_symlink_is_rejected(self, tmp_path):
+        outside = tmp_path.parent / "outside.css"
+        outside.write_text("do not touch", encoding="utf-8")
+        base = tmp_path / "output"
+        base.mkdir()
+        (base / "style.css").symlink_to(outside)
 
-        assert result == ""
-        assert error_msg == ""
+        is_valid, resolved, error_msg = resolve_output_path("style.css", str(base))
+        assert is_valid is False
+        assert resolved is None
+        assert "symbolic link" in error_msg
+        assert outside.read_text(encoding="utf-8") == "do not touch"
 
-    def test_permission_error(self):
-        """Test handling of permission errors."""
-        mock_file = MagicMock()
-        mock_file.read.side_effect = PermissionError("Access denied")
+    def test_parent_directory_symlink_is_rejected(self, tmp_path):
+        outside_dir = tmp_path / "outside"
+        outside_dir.mkdir()
+        base = tmp_path / "output"
+        base.mkdir()
+        (base / "linked").symlink_to(outside_dir, target_is_directory=True)
 
-        result, error_msg = read_file_content(mock_file)
+        is_valid, resolved, error_msg = resolve_output_path(
+            "linked/style.css",
+            str(base),
+        )
+        assert is_valid is False
+        assert resolved is None
+        assert "symbolic link" in error_msg
 
-        assert result is None
-        assert "Permission denied reading file" in error_msg
+    def test_dangling_destination_symlink_is_rejected(self, tmp_path):
+        base = tmp_path / "output"
+        base.mkdir()
+        (base / "style.css").symlink_to(tmp_path / "missing.css")
+
+        is_valid, resolved, error_msg = resolve_output_path("style.css", str(base))
+        assert is_valid is False
+        assert resolved is None
+        assert "symbolic link" in error_msg
+
+
+class TestAtomicWriteText:
+    """Test atomic UTF-8 file replacement."""
+
+    def test_creates_new_file(self, tmp_path):
+        target = tmp_path / "new.txt"
+        atomic_write_text(target, "héllo\n")
+        assert target.read_text(encoding="utf-8") == "héllo\n"
+
+    def test_replaces_content_and_preserves_mode(self, tmp_path):
+        target = tmp_path / "existing.txt"
+        target.write_text("old\n", encoding="utf-8")
+        target.chmod(0o640)
+
+        atomic_write_text(target, "new\n")
+
+        assert target.read_text(encoding="utf-8") == "new\n"
+        assert stat.S_IMODE(target.stat().st_mode) == 0o640
+
+    def test_failed_replace_leaves_original_and_removes_temp(self, tmp_path):
+        target = tmp_path / "existing.txt"
+        target.write_text("original\n", encoding="utf-8")
+
+        with (
+            patch("chopper.chopper.os.replace", side_effect=OSError("disk full")),
+            pytest.raises(OSError),
+        ):
+            atomic_write_text(target, "replacement\n")
+
+        assert target.read_text(encoding="utf-8") == "original\n"
+        assert list(tmp_path.iterdir()) == [target]
+
+    def test_preserves_line_endings(self, tmp_path):
+        target = tmp_path / "source.chopper.html"
+        content = "line one\r\nline two\r\n"
+        atomic_write_text(target, content)
+        assert target.read_bytes() == content.encode("utf-8")
+
+
+def _block_for_difference() -> ParsedData:
+    return ParsedData(
+        path="test.css",
+        file_type="css",
+        base_path="/tmp",
+        source_file="/tmp/test.chopper.html",
+        tag="style",
+        start=(1, 0),
+        end=(5, 0),
+        content="",
+        comment_open="",
+        comment_close="",
+    )
+
+
+def _run_difference(warn: bool, update: bool) -> DifferenceDecision:
+    with (
+        patch("chopper.chopper.show_error"),
+        patch("chopper.chopper.show_diff"),
+        patch("chopper.chopper.remove_common_path") as remove_path,
+    ):
+        remove_path.return_value = (
+            Path("test.css"),
+            Path("test.chopper.html"),
+        )
+        return handle_file_difference(
+            block=_block_for_difference(),
+            content="new content",
+            current_contents="old content",
+            partial=Path("/tmp/test.css"),
+            warn=warn,
+            update=update,
+        )
 
 
 class TestHandleFileDifference:
-    """Test handle_file_difference() function."""
+    """Test decisions made when a destination differs from its source."""
 
     def test_no_warn_mode_returns_write_and_success(self):
-        """Test that without warn mode, function allows writing."""
-        block = ParsedData(
-            path="test.css",
-            file_type="css",
-            base_path="/tmp",
-            source_file="test.chopper.html",
-            tag="style",
-            start=(1, 0),
-            end=(5, 0),
-            content="",
-            comment_open="",
-            comment_close="",
-        )
+        decision = _run_difference(False, False)
+        assert decision.written is True
+        assert decision.result.status.value == "success"
+        assert decision.source_updated is False
 
-        should_write, success, source_updated = handle_file_difference(
-            block=block,
-            content="new content",
-            current_contents="old content",
-            partial=Path("/tmp/test.css"),
-            warn=False,
-            update=False,
-        )
+    def test_warn_mode_without_update(self):
+        decision = _run_difference(True, False)
+        assert decision.written is False
+        assert not decision.result
+        assert decision.source_updated is False
 
-        assert should_write is True
-        assert success is True
-        assert source_updated is False  # No update in non-warn mode
+    def test_warn_and_update_user_accepts(self):
+        with (
+            patch("chopper.chopper.prompt_for_update", return_value="y"),
+            patch("chopper.chopper.update_chopper_section", return_value=True),
+        ):
+            decision = _run_difference(True, True)
+        assert decision.written is False
+        assert decision.result.status.value == "success"
+        assert decision.source_updated is True
 
-    @patch("chopper.chopper.show_error")
-    @patch("chopper.chopper.show_diff")
-    @patch("chopper.chopper.remove_common_path")
-    def test_warn_mode_without_update(
-        self, mock_remove_path, mock_show_diff, mock_show_error
-    ):
-        """Test warn mode without update flag."""
-        mock_remove_path.return_value = (
-            Path("test.css"),
-            Path("test.chopper.html"),
-        )
+    def test_warn_and_update_user_declines(self):
+        with patch("chopper.chopper.prompt_for_update", return_value="n"):
+            decision = _run_difference(True, True)
+        assert decision.written is False
+        assert not decision.result
+        assert decision.source_updated is False
 
-        block = ParsedData(
-            path="test.css",
-            file_type="css",
-            base_path="/tmp",
-            source_file="/tmp/test.chopper.html",
-            tag="style",
-            start=(1, 0),
-            end=(5, 0),
-            content="",
-            comment_open="",
-            comment_close="",
-        )
+    def test_warn_and_update_section_fails(self):
+        with (
+            patch("chopper.chopper.prompt_for_update", return_value="y"),
+            patch("chopper.chopper.update_chopper_section", return_value=False),
+        ):
+            decision = _run_difference(True, True)
+        assert decision.written is False
+        assert decision.result.status.value == "error"
+        assert decision.source_updated is False
 
-        should_write, success, source_updated = handle_file_difference(
-            block=block,
-            content="new content",
-            current_contents="old content",
-            partial=Path("/tmp/test.css"),
-            warn=True,
-            update=False,
-        )
+    def test_warn_and_update_user_cancels(self):
+        from chopper.chopper import OperationCancelled as CurrentOperationCancelled
 
-        assert should_write is False
-        assert success is False
-        assert source_updated is False  # No update when update flag is False
-        mock_show_error.assert_called_once()
-        mock_show_diff.assert_called_once()
-
-    @patch("chopper.chopper.show_error")
-    @patch("chopper.chopper.show_diff")
-    @patch("chopper.chopper.remove_common_path")
-    @patch("chopper.chopper.prompt_for_update")
-    @patch("chopper.chopper.update_chopper_section")
-    def test_warn_and_update_user_accepts(
-        self,
-        mock_update_section,
-        mock_prompt,
-        mock_remove_path,
-        mock_show_diff,
-        mock_show_error,
-    ):
-        """Test update mode when user accepts update."""
-        mock_remove_path.return_value = (
-            Path("test.css"),
-            Path("test.chopper.html"),
-        )
-        mock_prompt.return_value = "y"
-        mock_update_section.return_value = True
-
-        block = ParsedData(
-            path="test.css",
-            file_type="css",
-            base_path="/tmp",
-            source_file="/tmp/test.chopper.html",
-            tag="style",
-            start=(1, 0),
-            end=(5, 0),
-            content="",
-            comment_open="",
-            comment_close="",
-        )
-
-        should_write, success, source_updated = handle_file_difference(
-            block=block,
-            content="new content",
-            current_contents="old content",
-            partial=Path("/tmp/test.css"),
-            warn=True,
-            update=True,
-        )
-
-        assert should_write is False  # Don't write, we updated source
-        assert success is True  # But consider it success
-        assert source_updated is True  # Source was updated
-        mock_update_section.assert_called_once()
-
-    @patch("chopper.chopper.show_error")
-    @patch("chopper.chopper.show_diff")
-    @patch("chopper.chopper.remove_common_path")
-    @patch("chopper.chopper.prompt_for_update")
-    def test_warn_and_update_user_declines(
-        self, mock_prompt, mock_remove_path, mock_show_diff, mock_show_error
-    ):
-        """Test update mode when user declines update."""
-        mock_remove_path.return_value = (
-            Path("test.css"),
-            Path("test.chopper.html"),
-        )
-        mock_prompt.return_value = "n"
-
-        block = ParsedData(
-            path="test.css",
-            file_type="css",
-            base_path="/tmp",
-            source_file="/tmp/test.chopper.html",
-            tag="style",
-            start=(1, 0),
-            end=(5, 0),
-            content="",
-            comment_open="",
-            comment_close="",
-        )
-
-        should_write, success, source_updated = handle_file_difference(
-            block=block,
-            content="new content",
-            current_contents="old content",
-            partial=Path("/tmp/test.css"),
-            warn=True,
-            update=True,
-        )
-
-        assert should_write is False
-        assert success is False
-        assert source_updated is False  # No update when user declines
-
-    @patch("chopper.chopper.show_error")
-    @patch("chopper.chopper.show_diff")
-    @patch("chopper.chopper.remove_common_path")
-    @patch("chopper.chopper.prompt_for_update")
-    @patch("chopper.chopper.console.print")
-    def test_warn_and_update_user_cancels(
-        self,
-        mock_print,
-        mock_prompt,
-        mock_remove_path,
-        mock_show_diff,
-        mock_show_error,
-    ):
-        """Test update mode when user cancels operation."""
-        mock_remove_path.return_value = (
-            Path("test.css"),
-            Path("test.chopper.html"),
-        )
-        mock_prompt.return_value = "c"
-
-        block = ParsedData(
-            path="test.css",
-            file_type="css",
-            base_path="/tmp",
-            source_file="/tmp/test.chopper.html",
-            tag="style",
-            start=(1, 0),
-            end=(5, 0),
-            content="",
-            comment_open="",
-            comment_close="",
-        )
-
-        with pytest.raises(SystemExit):
-            handle_file_difference(
-                block=block,
-                content="new content",
-                current_contents="old content",
-                partial=Path("/tmp/test.css"),
-                warn=True,
-                update=True,
-            )
-
-        mock_print.assert_called_with("Operation cancelled")
-
-    @patch("chopper.chopper.show_error")
-    @patch("chopper.chopper.show_diff")
-    @patch("chopper.chopper.remove_common_path")
-    @patch("chopper.chopper.prompt_for_update")
-    @patch("chopper.chopper.update_chopper_section")
-    def test_warn_and_update_section_fails(
-        self,
-        mock_update_section,
-        mock_prompt,
-        mock_remove_path,
-        mock_show_diff,
-        mock_show_error,
-    ):
-        """Test update mode when update_chopper_section fails."""
-        mock_remove_path.return_value = (
-            Path("test.css"),
-            Path("test.chopper.html"),
-        )
-        mock_prompt.return_value = "y"
-        mock_update_section.return_value = False  # Update failed
-
-        block = ParsedData(
-            path="test.css",
-            file_type="css",
-            base_path="/tmp",
-            source_file="/tmp/test.chopper.html",
-            tag="style",
-            start=(1, 0),
-            end=(5, 0),
-            content="",
-            comment_open="",
-            comment_close="",
-        )
-
-        should_write, success, source_updated = handle_file_difference(
-            block=block,
-            content="new content",
-            current_contents="old content",
-            partial=Path("/tmp/test.css"),
-            warn=True,
-            update=True,
-        )
-
-        assert should_write is False
-        assert success is False  # Update failed
-        assert source_updated is False  # No update when update_chopper_section fails
+        with (
+            patch("chopper.chopper.prompt_for_update", return_value="c"),
+            pytest.raises(CurrentOperationCancelled),
+        ):
+            _run_difference(True, True)
 
 
 if __name__ == "__main__":

@@ -12,12 +12,17 @@ from watchdog.observers import Observer
 
 from .chopper import (
     CHOPPER_NAME,
+    SUCCESS,
     Action,
+    ChopResult,
+    ChopStatus,
     CommentType,
+    OperationCancelled,
     chop,
     find_chopper_files,
     find_file_upwards,
     show_error,
+    worse_result,
 )
 from .completions import (
     bash_version_warning,
@@ -134,32 +139,20 @@ def process_files(
     warn: bool,
     update: bool,
     comment_overrides: dict[str, Comment] | None = None,
-) -> bool:
-    """Process all chopper files.
-
-    Args:
-        chopper_files: List of file paths to process
-        types: Dictionary mapping type names to output directories
-        comments: Comment style to use
-        warn: Whether to warn instead of overwrite
-        update: Whether to enable interactive update mode
-        comment_overrides: Custom comment styles per file type
-
-    Returns:
-        True if all files processed successfully, False otherwise
-    """
-    success = True
+) -> ChopResult:
+    """Process all chopper files and combine their outcomes."""
+    overall: ChopResult = SUCCESS
     for source_file in chopper_files:
-        if not chop(
+        result = chop(
             source_file,
             types,
             comments,
             warn=warn,
             update=update,
             comment_overrides=comment_overrides,
-        ):
-            success = False
-    return success
+        )
+        overall = worse_result(overall, result)
+    return overall
 
 
 def start_watch_mode(
@@ -183,8 +176,12 @@ def start_watch_mode(
         comment_overrides=comment_overrides,
     )
     observer = Observer()
-    observer.schedule(event_handler, path=source, recursive=True)
-    observer.start()
+    try:
+        observer.schedule(event_handler, path=source, recursive=True)
+        observer.start()
+    except OSError as error:
+        show_error(Action.CHOP, source, f"Could not start watch: {error}")
+        return
     try:
         while True:
             time.sleep(1)
@@ -218,32 +215,66 @@ class ChopEventHandler(FileSystemEventHandler):
         self.comments = comments
         self.warn = warn
         self.comment_overrides = comment_overrides
-        self._last_processed = {}
+        self._last_processed: dict[str, float] = {}
+        self._output_roots = [
+            Path(value).resolve(strict=False) for value in types.values() if value
+        ]
+
+    def _is_generated_path(self, path: Path) -> bool:
+        try:
+            resolved = path.resolve(strict=False)
+        except OSError:
+            return True
+        return any(
+            resolved == root or resolved.is_relative_to(root)
+            for root in self._output_roots
+        )
+
+    def _candidate_paths(self, event: FileSystemEvent) -> list[Path]:
+        if event.is_directory:
+            return []
+        if event.event_type not in {"created", "modified", "closed", "moved"}:
+            return []
+        candidates = [Path(str(event.src_path))]
+        destination = getattr(event, "dest_path", "")
+        if destination:
+            candidates.append(Path(str(destination)))
+        unique: list[Path] = []
+        for candidate in candidates:
+            if candidate not in unique:
+                unique.append(candidate)
+        return unique
 
     @override
     def on_any_event(self, event: FileSystemEvent) -> None:
-        path = Path(str(event.src_path))
-        is_chopper_file = path.is_file() and path.name.endswith(CHOPPER_NAME)
-
-        if is_chopper_file and event.event_type == "modified":
-            # Debounce: skip if this file was processed recently
+        for path in self._candidate_paths(event):
+            if self._is_generated_path(path):
+                continue
+            if not path.name.endswith(CHOPPER_NAME) or not path.is_file():
+                continue
             now = time.time()
             path_str = str(path)
             last_time = self._last_processed.get(path_str, 0)
             if now - last_time < self.DEBOUNCE_SECONDS:
-                return
+                continue
             self._last_processed[path_str] = now
-            self.chop_file(path_str)
+            try:
+                self.chop_file(path_str)
+            except Exception as error:  # noqa: BLE001
+                show_error(
+                    Action.CHOP,
+                    path_str,
+                    f"Watch processing failed: {error}",
+                )
 
-    def chop_file(self, path: str) -> bool:
-        result = chop(
+    def chop_file(self, path: str) -> ChopResult:
+        return chop(
             path,
             self.types,
             self.comments,
             warn=self.warn,
             comment_overrides=self.comment_overrides,
         )
-        return result
 
 
 CONTEXT_SETTINGS = {
@@ -386,16 +417,23 @@ def main(
         "chop": html_dir or "",
     }
 
-    success = process_files(
-        chopper_files,
-        types,
-        comments,
-        warn,
-        update,
-        comment_overrides=comment_overrides,
-    )
+    try:
+        result = process_files(
+            chopper_files,
+            types,
+            comments,
+            warn,
+            update,
+            comment_overrides=comment_overrides,
+        )
+    except OperationCancelled:
+        console.print("Operation cancelled")
+        sys.exit(0)
 
-    if not success:
+    if result.status is ChopStatus.ERROR:
+        console.print("[red]Some files could not be processed[/]")
+        sys.exit(2)
+    if result.status is ChopStatus.DIFFERENCES:
         console.print("[red]Some files are different[/]")
         sys.exit(1)
 

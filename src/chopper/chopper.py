@@ -1,18 +1,19 @@
 import difflib
 import errno
-import io
 import os
+import stat
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from html.parser import HTMLParser
 from pathlib import Path
 from textwrap import dedent
-from typing import Any, NamedTuple, TextIO  # from typing_extensions import TextIO
+from typing import NamedTuple
 
 import click
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from rich.markup import escape
 from typing_extensions import override
 
@@ -22,44 +23,65 @@ from .constants import (
     COMMENT_SERVER_STYLES,
     CONFIG_FILE_NAMES,
     MAX_CONFIG_SEARCH_DEPTH,
+    TREE_BRANCH,
+    TREE_LAST,
+    TREE_PIPE,
     Comment,
 )
 from .output import console, error_console
 
+TEXT_ENCODING = "utf-8"
 
-def validate_output_path(file_path: str, base_path: str) -> tuple[bool, str]:
-    """Validate that output path stays within base directory.
 
-    Args:
-        file_path: The requested output file path from chopper:file attribute
-        base_path: The base directory that files should be written to
+def resolve_output_path(
+    file_path: str,
+    base_path: str,
+) -> tuple[bool, Path | None, str]:
+    """Resolve a file path within a configured output directory.
 
-    Returns:
-        Tuple of (is_valid, error_message)
+    Paths are resolved lexically before checking containment so that parent
+    references cannot escape the configured directory. Existing symbolic links
+    below the base directory are rejected.
     """
-    if not file_path or not base_path:
-        return False, "Empty file path or base path"
+    if not file_path:
+        return False, None, "Empty output path"
+    if not base_path:
+        return False, None, "Output directory is not configured"
 
     try:
-        # Normalize path separators to handle both Unix and Windows styles
-        normalized_path = file_path.replace("\\", "/")
-
-        # Resolve the paths to handle '..' and '.' components
-        base_resolved = Path(base_path).resolve()
-        requested_path = Path(base_path, normalized_path).resolve()
-
-        # Check if the requested path is within the base directory
         try:
-            requested_path.relative_to(base_resolved)
-            return True, ""
-        except ValueError:
-            return (
-                False,
-                f"Path '{file_path}' attempts to write outside allowed directory",
-            )
+            base_resolved = Path(base_path).resolve(strict=True)
+        except FileNotFoundError:
+            return False, None, "Output base is not a directory or does not exist"
+        if not base_resolved.is_dir():
+            return False, None, "Output path is not a directory"
 
-    except (ValueError, OSError) as e:
-        return False, f"Invalid path '{file_path}': {e}"
+        normalized_path = file_path.replace("\\", "/")
+        requested = Path(normalized_path)
+        if requested.is_absolute():
+            return False, None, f"Path '{file_path}' is outside allowed directory"
+
+        normalized = Path(os.path.normpath(base_resolved / requested))
+        try:
+            relative = normalized.relative_to(base_resolved)
+        except ValueError:
+            return False, None, f"Path '{file_path}' is outside allowed directory"
+
+        current = base_resolved
+        for part in relative.parts:
+            current /= part
+            if current.is_symlink():
+                return False, None, f"Path '{file_path}' may not use symbolic links"
+    except (ValueError, OSError):
+        return False, None, f"Invalid output path '{file_path}'"
+
+    return True, normalized, ""
+
+
+def validate_output_path(file_path: str, base_path: str) -> tuple[bool, str]:
+    """Validate that an output path stays within its base directory."""
+    is_valid, _resolved, error_msg = resolve_output_path(file_path, base_path)
+    return is_valid, error_msg
 
 
 def find_file_upwards(
@@ -109,6 +131,45 @@ class Action(Enum):
     DOES_NOT_EXIST = "Does not exist"
 
 
+class ChopStatus(Enum):
+    SUCCESS = "success"
+    DIFFERENCES = "differences"
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class ChopResult:
+    status: ChopStatus
+
+    def __bool__(self) -> bool:
+        return self.status is ChopStatus.SUCCESS
+
+
+SUCCESS = ChopResult(ChopStatus.SUCCESS)
+DIFFERENCES = ChopResult(ChopStatus.DIFFERENCES)
+ERROR = ChopResult(ChopStatus.ERROR)
+
+
+def worse_result(first: ChopResult, second: ChopResult) -> ChopResult:
+    """Combine two operation results, preserving errors over differences."""
+    if ChopStatus.ERROR in (first.status, second.status):
+        return ERROR
+    if ChopStatus.DIFFERENCES in (first.status, second.status):
+        return DIFFERENCES
+    return SUCCESS
+
+
+@dataclass(frozen=True)
+class DifferenceDecision:
+    written: bool
+    result: ChopResult
+    source_updated: bool = False
+
+
+class OperationCancelled(Exception):
+    """Raised when the user cancels an interactive update."""
+
+
 class Chopped(NamedTuple):
     action: Action
     dest_file: Path
@@ -145,7 +206,7 @@ def print_action(
         now = datetime.now().isoformat(timespec="seconds", sep=",")
         date = f"  [bright_black]{escape(now)}[/]"
     else:
-        tree = "└─ " if last else "├─ "
+        tree = TREE_LAST if last else TREE_BRANCH
     console.print(
         f"[bold magenta]CHOPPER:[/] {tree}[bright_green]{escape(action.value)}[/]"
         f"  [bright_blue]{escape(str(filename))}[/]{date}",
@@ -154,11 +215,11 @@ def print_action(
     )
 
 
-def show_error(action: Action, filename: str, msg: str) -> None:
+def show_error(action: Action, filename: str | Path, msg: str) -> None:
     error_console.print(
-        "[bold white on red]CHOPPER:[/] ├─ "
+        f"[bold white on red]CHOPPER:[/] {TREE_BRANCH}"
         f"[bold white on red]{escape(action.value)}[/] {escape(msg)} "
-        f"[bright_blue]{escape(filename)}[/]",
+        f"[bright_blue]{escape(str(filename))}[/]",
         highlight=False,
         soft_wrap=True,
     )
@@ -166,7 +227,7 @@ def show_error(action: Action, filename: str, msg: str) -> None:
 
 def show_warning(msg: str) -> None:
     error_console.print(
-        f"[bold yellow]CHOPPER:[/] ┆ [yellow]{escape(msg)}[/]",
+        f"[bold yellow]CHOPPER:[/] {TREE_PIPE}[yellow]{escape(msg)}[/]",
         highlight=False,
         soft_wrap=True,
     )
@@ -189,13 +250,33 @@ QUIET_ARGS = {
     "-h",
 }
 show_config_message = not any(arg in QUIET_ARGS for arg in sys.argv)
+
+
+def load_config_file(path: Path) -> list[str]:
+    """Load only CHOPPER_* values without overriding the process environment."""
+    values = dotenv_values(path, encoding=TEXT_ENCODING)
+    loaded: list[str] = []
+    for key, value in values.items():
+        if value is None or not key.startswith("CHOPPER_"):
+            continue
+        if key in os.environ:
+            continue
+        os.environ[key] = value
+        loaded.append(key)
+    return loaded
+
+
 if dot_env := find_file_upwards(Path.cwd(), chopper_confs):
     try:
-        if load_dotenv(dot_env) and show_config_message:
-            print(f"Using environment vars from: {dot_env}")
-    except (OSError, UnicodeError, ValueError) as e:
-        show_warning(f"Failed to load config file {dot_env}: {e}")
-        # Continue execution without config file
+        loaded_keys = load_config_file(dot_env)
+        if loaded_keys and show_config_message:
+            console.print(
+                f"Using environment vars from: {escape(str(dot_env))}",
+                highlight=False,
+                soft_wrap=True,
+            )
+    except (OSError, UnicodeError, ValueError) as error:
+        show_warning(f"Failed to load config file {dot_env}: {error}")
 
 
 def get_chopper_file_pattern() -> str:
@@ -227,6 +308,14 @@ class ParsedData:
     content: str
     comment_open: str
     comment_close: str
+    resolved_dest: Path | None = None
+
+
+@dataclass
+class _OpenBlock:
+    tag: str
+    path: str
+    start: tuple[int, int]
 
 
 class ChopperParser(HTMLParser):
@@ -235,11 +324,11 @@ class ChopperParser(HTMLParser):
     def __init__(self) -> None:
         """Initialize parser with instance variables to avoid shared state."""
         super().__init__()
-        self.tags: list[str] = ["style", "script", "chop"]
-        self.tree: list[Any] = []
-        self.path: str = ""
+        self.tags: list[str] = ["style", "script", "chop", "chopper"]
         self.parsed_data: list[ParsedData] = []
-        self.start: list[int] = [0, 0]
+        self.errors: list[str] = []
+        self._open_block: _OpenBlock | None = None
+        self._ignored_depth = 0
 
     def _get_file_type(self, path: str) -> str:
         """Determine file type from path, handling compound extensions.
@@ -259,44 +348,90 @@ class ChopperParser(HTMLParser):
         # Default to standard suffix
         return p.suffix[1:] if p.suffix else ""
 
+    def _start_position(self) -> tuple[int, int]:
+        start_tag = self.get_starttag_text()
+        line, column = self.getpos()
+        if start_tag is None:
+            return line, column
+        for character in start_tag:
+            if character == "\n":
+                line += 1
+                column = 0
+            else:
+                column += 1
+        return line, column
+
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in self.tags:
-            self.tree.append(tag)
-            for attr in attrs:
-                if attr[0] == "chopper:file":
-                    self.path = attr[1] if attr[1] is not None else ""
-                    pos = list(self.getpos())
-                    pos[0] -= 1
-                    if (start_tag := self.get_starttag_text()) is not None:
-                        extra = [len(i) for i in start_tag.split("\n")]
-                        for line in extra:
-                            pos = [pos[0] + 1, line]
-                        self.start = pos
+        if tag not in self.tags:
+            return
+
+        file_values = [value for name, value in attrs if name == "chopper:file"]
+        if self._open_block is not None:
+            self._ignored_depth += 1
+            if file_values:
+                line, _column = self.getpos()
+                self.errors.append(
+                    f"Nested chopper block at line {line} is not supported"
+                )
+            return
+
+        if not file_values:
+            return
+        if len(file_values) > 1:
+            line, _column = self.getpos()
+            self.errors.append(f"Duplicate chopper:file attribute at line {line}")
+            return
+
+        self._open_block = _OpenBlock(
+            tag=tag,
+            path=file_values[0] or "",
+            start=self._start_position(),
+        )
 
     @override
     def handle_endtag(self, tag: str) -> None:
-        if tag in self.tags:
-            # Handle malformed HTML with unbalanced tags gracefully
-            if not self.tree:
-                return
-            self.tree.pop()
-            if not self.tree and self.path:
-                self.parsed_data.append(
-                    ParsedData(
-                        path=self.path,
-                        file_type=self._get_file_type(self.path),
-                        base_path="",
-                        source_file="",
-                        tag=tag,
-                        start=tuple(self.start),
-                        end=self.getpos(),
-                        content="",
-                        comment_open="",
-                        comment_close="",
-                    )
-                )
-                self.path = ""
+        if tag not in self.tags or self._open_block is None:
+            return
+
+        if self._ignored_depth:
+            self._ignored_depth -= 1
+            return
+
+        block = self._open_block
+        self._open_block = None
+        if tag != block.tag:
+            line, _column = self.getpos()
+            self.errors.append(
+                f"Mismatched closing tag </{tag}> at line {line}; "
+                f"expected </{block.tag}>"
+            )
+            return
+
+        self.parsed_data.append(
+            ParsedData(
+                path=block.path,
+                file_type=self._get_file_type(block.path),
+                base_path="",
+                source_file="",
+                tag=block.tag,
+                start=block.start,
+                end=self.getpos(),
+                content="",
+                comment_open="",
+                comment_close="",
+            )
+        )
+
+    def finish(self) -> None:
+        """Check for blocks left open at the end of the document."""
+        if self._open_block is not None:
+            line, _column = self.getpos()
+            self.errors.append(
+                f"Unclosed <{self._open_block.tag}> block at end of file "
+                f"(last line {line})"
+            )
+            self._open_block = None
 
 
 def find_chopper_files(source: Path) -> list[str]:
@@ -369,6 +504,78 @@ def strip_chopper_comment(
     return content
 
 
+def normalize_newlines(text: str) -> str:
+    """Convert text to LF line endings for processing."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def detect_newline(text: str) -> str:
+    """Return the line-ending style used by text."""
+    if "\r\n" in text:
+        return "\r\n"
+    if "\r" in text:
+        return "\r"
+    return "\n"
+
+
+def apply_newline_style(text: str, newline: str) -> str:
+    """Convert LF-normalized text to the requested line-ending style."""
+    return text.replace("\n", newline)
+
+
+def read_text_file(path: Path) -> str:
+    """Read a UTF-8 text file without changing its line endings."""
+    with path.open("r", encoding=TEXT_ENCODING, newline="") as file:
+        return file.read()
+
+
+def _default_file_mode() -> int:
+    current_umask = os.umask(0)
+    os.umask(current_umask)
+    return 0o666 & ~current_umask
+
+
+def atomic_write_text(path: Path, content: str) -> None:
+    """Atomically replace a UTF-8 text file in its destination directory."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else _default_file_mode()
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+    )
+    temporary_path = Path(temporary_name)
+    try:
+        with os.fdopen(
+            descriptor,
+            "w",
+            encoding=TEXT_ENCODING,
+            newline="",
+        ) as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        os.chmod(temporary_path, mode)
+        os.replace(temporary_path, path)
+    except BaseException:
+        if temporary_path.exists():
+            temporary_path.unlink()
+        raise
+
+
+def _position_to_index(text: str, position: tuple[int, ...]) -> int:
+    """Convert an HTMLParser line and column position to a text index."""
+    line_number, column = position[0], position[1]
+    lines = text.splitlines(keepends=True)
+    if line_number < 1 or line_number > len(lines):
+        raise ValueError("Position is outside the source text")
+    line = lines[line_number - 1]
+    line_length = len(line.removesuffix("\n").removesuffix("\r"))
+    if column < 0 or column > line_length:
+        raise ValueError("Column is outside the source line")
+    return sum(len(item) for item in lines[: line_number - 1]) + column
+
+
 def update_chopper_section(
     source_file: Path,
     block: ParsedData,
@@ -388,6 +595,7 @@ def update_chopper_section(
     """
     # Strip any chopper-generated comment from the content
     dest_path = Path(block.base_path) / block.path
+    new_content = normalize_newlines(new_content)
     new_content = strip_chopper_comment(
         new_content,
         str(source_file),
@@ -395,38 +603,126 @@ def update_chopper_section(
         comment_overrides=comment_overrides,
     )
 
-    original_content = source_file.read_text()
-    lines = original_content.splitlines(keepends=True)
+    original_raw = read_text_file(source_file)
+    source_newline = detect_newline(original_raw)
+    original_content = normalize_newlines(original_raw)
+    try:
+        start_index = _position_to_index(original_content, block.start)
+        end_index = _position_to_index(original_content, block.end)
+    except ValueError as error:
+        show_error(Action.WRITE, str(source_file), f"Could not update source: {error}")
+        return False
+    if end_index < start_index:
+        show_error(
+            Action.WRITE,
+            str(source_file),
+            "Could not update source: invalid block positions",
+        )
+        return False
 
-    # Use parser positions to identify content boundaries
-    # ChopperParser returns 1-based line numbers, convert to 0-based
-    start_line = block.start[0] - 1
-    end_line = block.end[0] - 1
+    before_section = original_content[:start_index]
+    after_section = original_content[end_index:]
+    old_section = original_content[start_index:end_index]
+    closing_indent = ""
+    last_newline = old_section.rfind("\n")
+    if last_newline != -1:
+        trailing = old_section[last_newline + 1 :]
+        if not trailing.strip():
+            closing_indent = trailing
 
-    # Replace content between tags, preserve tag structure
-    # The start position is at the end of the opening tag
-    # The end position is at the start of the closing tag
-    before_section = lines[: start_line + 1]  # Include opening tag line
-    after_section = lines[end_line:]  # Include closing tag line
-
-    # Get indentation from environment variable, default to two spaces
-    indent = os.environ.get("CHOPPER_INDENT", "  ")
-    if not indent:  # Handle empty string case
-        indent = "  "
-
-    # Insert new content with proper formatting and indentation
+    indent = os.environ.get("CHOPPER_INDENT", "  ") or "  "
     content_lines = new_content.rstrip().splitlines()
-    new_content_lines = []
-
+    formatted_lines: list[str] = []
     for line in content_lines:
-        if line.strip():  # Only indent non-empty lines
-            new_content_lines.append(f"{indent}{line}\n")
+        if line.strip():
+            formatted_lines.append(f"{indent}{line}\n")
         else:
-            new_content_lines.append("\n")  # Preserve empty lines without indentation
+            formatted_lines.append("\n")
 
-    # Reconstruct file
-    updated_lines = before_section + new_content_lines + after_section
-    source_file.write_text("".join(updated_lines))
+    replacement = "\n" + "".join(formatted_lines) + closing_indent
+    updated_content = before_section + replacement + after_section
+    updated_content = apply_newline_style(updated_content, source_newline)
+    try:
+        atomic_write_text(source_file, updated_content)
+    except (OSError, UnicodeError) as error:
+        show_error(Action.WRITE, str(source_file), f"Could not update source: {error}")
+        return False
+
+    return True
+
+
+def _parse_source(source_html: str) -> tuple[list[ParsedData], list[str]]:
+    parser = ChopperParser()
+    parser.feed(source_html)
+    parser.close()
+    parser.finish()
+    return parser.parsed_data, parser.errors
+
+
+def _prepare_blocks(
+    data: list[ParsedData],
+    source: str,
+    source_html: str,
+    types: dict[str, str],
+    comments: CommentType,
+    source_relative: str,
+    comment_overrides: dict[str, Comment] | None,
+) -> bool:
+    """Validate and populate every block before any destination is written."""
+    source_html_split = source_html.splitlines()
+    destinations: set[Path] = set()
+    for block in data:
+        block_type = "chop" if block.tag == "chopper" else block.tag
+        block.base_path = types.get(block_type, "")
+        block.source_file = source
+        block.content = extract_block(block.start, block.end, source_html_split)
+
+        if not block.path:
+            continue
+
+        is_valid, resolved, error_msg = resolve_output_path(
+            block.path,
+            block.base_path,
+        )
+        if not is_valid or resolved is None:
+            show_error(Action.WRITE, source, error_msg)
+            return False
+        if resolved in destinations:
+            show_error(
+                Action.WRITE,
+                source,
+                f'Multiple blocks target the same destination: "{block.path}"',
+            )
+            return False
+        destinations.add(resolved)
+        block.resolved_dest = resolved
+
+        if "{" in block.path:
+            show_warning(f'Magic vars no longer work: "{block.path}".')
+
+        if comments in (CommentType.CLIENT, CommentType.SERVER):
+            if comment_overrides is not None and block.file_type in comment_overrides:
+                comment_style = comment_overrides.get(block.file_type)
+            elif comments == CommentType.CLIENT:
+                comment_style = comment_cs_styles.get(block.file_type)
+            else:
+                comment_style = comment_ss_styles.get(block.file_type)
+
+            if comment_style is None:
+                show_warning(
+                    f'No comment style for "{block.file_type}"; omitting comment.'
+                )
+                continue
+
+            try:
+                dest_relative = resolved.relative_to(Path.cwd())
+            except ValueError:
+                dest_relative = resolved
+            comment_line = (
+                f"{comment_style.open}{source_relative} -> "
+                f"{dest_relative}{comment_style.close}"
+            )
+            block.content = f"\n{comment_line}\n\n{block.content}"
 
     return True
 
@@ -438,62 +734,52 @@ def chop(
     warn: bool = False,
     update: bool = False,
     comment_overrides: dict[str, Comment] | None = None,
-) -> bool:
+) -> ChopResult:
     """Chop up the source file into the blocks defined by the chopper tags."""
-    # Convert source to relative path for display and comments
     source_path = Path(source)
+    if source_path.is_symlink():
+        show_error(Action.CHOP, source, "Source file may not be a symbolic link.")
+        return ERROR
+
     try:
         source_relative = str(source_path.relative_to(Path.cwd()))
     except ValueError:
-        # If source is not relative to cwd, use the original path
         source_relative = source
     print_action(Action.CHOP, source_relative)
-    log = ChopperLog(Path(source))
+    log = ChopperLog(source_path)
+
     try:
-        with open(source, "r") as f:
-            source_html = f.read()
+        raw_source = read_text_file(source_path)
     except UnicodeDecodeError:
         show_error(Action.CHOP, source, "File is not a valid UTF-8 file.")
-        return False
+        return ERROR
+    except OSError as error:
+        show_error(Action.CHOP, source, f"Could not read source: {error}")
+        return ERROR
 
-    parser = ChopperParser()
-    parser.feed(source_html)
-    data = parser.parsed_data
+    source_html = normalize_newlines(raw_source)
+    data, parse_errors = _parse_source(source_html)
+    if parse_errors:
+        for error in parse_errors:
+            show_error(Action.CHOP, source, error)
+        return ERROR
+    if not _prepare_blocks(
+        data,
+        source,
+        source_html,
+        types,
+        comments,
+        source_relative,
+        comment_overrides,
+    ):
+        return ERROR
 
-    source_html_split = source_html.splitlines()
-    block_count = len(data) - 1
-    success: bool = True
-
+    overall = SUCCESS
     i = 0
     while i < len(data):
         block = data[i]
-
-        block.base_path = types[block.tag]
-        if "{" in block.path:
-            show_warning(f'Magic vars no longer work: "{block.path}".')
-
-        block.content = extract_block(block.start, block.end, source_html_split)
-        block.source_file = source
-
-        if comments in (CommentType.CLIENT, CommentType.SERVER) and block.path:
-            if comment_overrides is not None and block.file_type in comment_overrides:
-                comment_style = comment_overrides[block.file_type]
-            elif comments == CommentType.CLIENT:
-                comment_style = comment_cs_styles[block.file_type]
-            else:  # CommentType.SERVER
-                comment_style = comment_ss_styles[block.file_type]
-
-            dest = Path(block.base_path) / block.path
-            # Convert dest to relative path for comments
-            try:
-                dest_relative = dest.relative_to(Path.cwd())
-            except ValueError:
-                dest_relative = dest
-            comment_line = f"{comment_style.open}{source_relative} -> {dest_relative}{comment_style.close}"
-            block.content = f"\n{comment_line}\n\n{block.content}"
-
-        last = block_count == i
-        result, source_updated = write_chopped_block(
+        last = i == len(data) - 1
+        block_result, source_updated = write_chopped_block(
             block,
             log,
             warn,
@@ -501,39 +787,50 @@ def chop(
             last,
             comment_overrides=comment_overrides,
         )
-        if not result:
-            success = False
+        overall = worse_result(overall, block_result)
 
-        # If source was updated, re-parse to get fresh positions for
-        # remaining blocks
         if source_updated:
             try:
-                with open(source, "r") as f:
-                    source_html = f.read()
+                raw_source = read_text_file(source_path)
             except UnicodeDecodeError:
                 show_error(
-                    Action.CHOP, source, "File is not a valid UTF-8 file after update."
+                    Action.CHOP,
+                    source,
+                    "File is not a valid UTF-8 file after update.",
                 )
-                return False
+                return ERROR
+            except OSError as error:
+                show_error(Action.CHOP, source, f"Could not read source: {error}")
+                return ERROR
 
-            parser = ChopperParser()
-            parser.feed(source_html)
-            data = parser.parsed_data
-            source_html_split = source_html.splitlines()
-            block_count = len(data) - 1
-            # Move to next block - current one was just updated
+            source_html = normalize_newlines(raw_source)
+            data, parse_errors = _parse_source(source_html)
+            if parse_errors:
+                for error in parse_errors:
+                    show_error(Action.CHOP, source, error)
+                return ERROR
+            if not _prepare_blocks(
+                data,
+                source,
+                source_html,
+                types,
+                comments,
+                source_relative,
+                comment_overrides,
+            ):
+                return ERROR
             i += 1
             continue
 
         i += 1
 
-    return success
+    return overall
 
 
 def extract_block(
     start: tuple[int, ...],
     end: tuple[int, int],
-    source_html: list[Any],
+    source_html: list[str],
 ) -> str:
     """Extract the block of code from the source.
 
@@ -544,7 +841,7 @@ def extract_block(
     end_line: int = end[0]
     end_char: int = end[1]
 
-    extracted: list[Any] = source_html[start_line:end_line]
+    extracted: list[str] = source_html[start_line:end_line]
 
     if len(extracted) == 1:
         extracted[0] = extracted[0][start_char:end_char]
@@ -573,7 +870,7 @@ def ensure_parent_directory_exists(file_path: Path) -> bool:
             file_path.parent.mkdir(parents=True, exist_ok=True)
             print_action(Action.DIR, file_path.parent)
             return True
-        except (OSError, PermissionError) as e:
+        except OSError as e:
             show_error(
                 Action.DIR, str(file_path.parent), f"Cannot create directory: {e}"
             )
@@ -595,49 +892,7 @@ def validate_and_resolve_output_path(
     if not block.path:
         return True, None, ""
 
-    # Validate output path for security
-    is_valid, error_msg = validate_output_path(block.path, block.base_path)
-    if not is_valid:
-        return False, None, error_msg
-
-    return True, Path(block.base_path) / block.path, ""
-
-
-def open_file_for_write(
-    partial_file: Path,
-    warn: bool,
-) -> tuple[TextIO | None, bool, str]:
-    """Open file for writing, handling new vs existing files.
-
-    Args:
-        partial_file: Path to file to open
-        warn: Whether warn mode is enabled
-
-    Returns:
-        Tuple of (file_handle, is_new_file, error_message)
-    """
-    try:
-        # Check if file should exist in warn mode
-        if warn and not partial_file.exists():
-            return None, False, "DOES_NOT_EXIST"
-
-        # Update existing file
-        if partial_file.exists():
-            f = open(partial_file, "r+")  # noqa: SIM115
-            return f, False, ""
-        # Create new file
-        else:
-            f = open(partial_file, "w")  # noqa: SIM115
-            return f, True, ""
-
-    except IsADirectoryError:
-        return None, False, f"Destination is a directory: {partial_file}"
-    except PermissionError as e:
-        return None, False, f"Permission denied: {e}"
-    except FileNotFoundError as e:
-        return None, False, f"File not found: {e}"
-    except OSError as e:
-        return None, False, f"OS error: {e}"
+    return resolve_output_path(block.path, block.base_path)
 
 
 def write_chopped_block(
@@ -647,14 +902,8 @@ def write_chopped_block(
     update: bool = False,
     last: bool = False,
     comment_overrides: dict[str, Comment] | None = None,
-) -> tuple[bool, bool]:
-    """Create or update the file specified in the chopper:file attribute.
-
-    Returns:
-        Tuple of (success, source_was_updated)
-        - success: Whether operation succeeded
-        - source_was_updated: Whether the chopper source file was modified
-    """
+) -> tuple[ChopResult, bool]:
+    """Create or update the file specified in the chopper:file attribute."""
     content = block.content
 
     # Handle blocks with no destination path
@@ -663,67 +912,81 @@ def write_chopped_block(
         log.chopped.append(
             Chopped(Action.UNCHANGED, Path(""), msg="No destination defined")
         )
-        return True, False
+        return SUCCESS, False
 
-    # Validate and resolve output path
-    is_valid, partial_file, error_msg = validate_and_resolve_output_path(block)
-    if not is_valid:
-        show_error(Action.WRITE, block.source_file, f"Security violation: {error_msg}")
-        log.chopped.append(Chopped(Action.MISSMATCH, Path(block.path), error_msg))
-        return False, False
+    partial_file = block.resolved_dest
+    if partial_file is None:
+        is_valid, partial_file, error_msg = validate_and_resolve_output_path(block)
+        if not is_valid or partial_file is None:
+            show_error(Action.WRITE, block.source_file, error_msg)
+            log.chopped.append(Chopped(Action.MISSMATCH, Path(block.path), error_msg))
+            return ERROR, False
 
-    assert partial_file is not None  # type check hint: validated above
-
-    # Ensure parent directory exists
-    if not ensure_parent_directory_exists(partial_file):
-        return False, False
-
-    # Open file for writing
-    file_handle, is_new_file, error_msg = open_file_for_write(partial_file, warn)
-
-    if error_msg == "DOES_NOT_EXIST":
-        print_action(Action.DOES_NOT_EXIST, partial_file, last=last)
-        return False, False
-
-    if file_handle is None:
-        show_error(Action.WRITE, block.source_file, error_msg)
-        return False, False
-
-    # Write content to file
-    try:
-        with file_handle:
-            return write_to_file(
-                block,
-                content,
-                file_handle,
-                last,
-                partial_file,
-                warn,
-                update,
-                is_new_file,
-                comment_overrides=comment_overrides,
+    exists = partial_file.exists()
+    if not exists:
+        if warn:
+            print_action(Action.DOES_NOT_EXIST, partial_file, last=last)
+            return DIFFERENCES, False
+        if partial_file.is_dir():
+            show_error(
+                Action.WRITE,
+                block.source_file,
+                f"Destination is a directory: {partial_file}",
             )
-    except (OSError, UnicodeError) as e:
-        show_error(Action.WRITE, block.source_file, f"Write failed: {e}")
-        return False, False
+            return ERROR, False
+        if not ensure_parent_directory_exists(partial_file):
+            return ERROR, False
+        try:
+            atomic_write_text(partial_file, content)
+        except (OSError, UnicodeError) as error:
+            show_error(Action.WRITE, block.source_file, f"Write failed: {error}")
+            return ERROR, False
+        print_action(Action.NEW, partial_file, last=last)
+        return SUCCESS, False
 
+    if partial_file.is_dir():
+        show_error(
+            Action.WRITE,
+            block.source_file,
+            f"Destination is a directory: {partial_file}",
+        )
+        return ERROR, False
 
-def read_file_content(f: TextIO) -> tuple[str | None, str]:
-    """Read content from file handle.
-
-    Args:
-        f: File handle to read from
-
-    Returns:
-        Tuple of (content, error_message)
-    """
     try:
-        contents: str = f.read()
-        return contents, ""
-    except io.UnsupportedOperation:
-        return "", ""
-    except PermissionError as e:
-        return None, f"Permission denied reading file: {e}"
+        current_contents = normalize_newlines(read_text_file(partial_file))
+    except UnicodeDecodeError:
+        show_error(
+            Action.WRITE,
+            partial_file,
+            "Destination file is not a valid UTF-8 file.",
+        )
+        return ERROR, False
+    except OSError as error:
+        show_error(Action.WRITE, partial_file, f"Could not read destination: {error}")
+        return ERROR, False
+
+    if current_contents == content:
+        print_action(Action.UNCHANGED, partial_file, last=last)
+        return SUCCESS, False
+
+    decision = handle_file_difference(
+        block,
+        content,
+        current_contents,
+        partial_file,
+        warn,
+        update,
+        comment_overrides=comment_overrides,
+    )
+    if decision.written:
+        try:
+            atomic_write_text(partial_file, content)
+        except (OSError, UnicodeError) as error:
+            show_error(Action.WRITE, block.source_file, f"Write failed: {error}")
+            return ERROR, False
+        print_action(Action.WRITE, partial_file, last=last)
+        return SUCCESS, False
+    return decision.result, decision.source_updated
 
 
 def prompt_for_update() -> str:
@@ -747,123 +1010,32 @@ def handle_file_difference(
     warn: bool,
     update: bool,
     comment_overrides: dict[str, Comment] | None = None,
-) -> tuple[bool, bool, bool]:
-    """Handle case where file contents differ from chopped content.
-
-    Args:
-        block: ParsedData containing source information
-        content: New content from chopper file
-        current_contents: Current file contents
-        partial: Path to destination file
-        warn: Whether warn mode is enabled
-        update: Whether update mode is enabled
-
-    Returns:
-        Tuple of (should_write, success, source_was_updated)
-        - should_write: Whether to write content to destination
-        - success: Whether operation succeeded
-        - source_was_updated: Whether the chopper source file was modified
-    """
+) -> DifferenceDecision:
+    """Handle a destination that differs from the extracted content."""
     if not warn:
-        return True, True, False
+        return DifferenceDecision(True, SUCCESS)
 
-    # Warn mode: show error and diff
     show_error(Action.WRITE, str(partial), "File contents differ")
     a = partial.absolute()
     b = Path(block.source_file).absolute()
     a, b = remove_common_path(a, b, prefix="…")
     show_diff(content, current_contents, str(a), str(b))
 
-    # Handle update mode
     if update:
         choice = prompt_for_update()
-
         if choice == "y":
-            # Update the chopper file with destination content
             if update_chopper_section(
                 Path(block.source_file),
                 block,
                 current_contents,
                 comment_overrides=comment_overrides,
             ):
-                return False, True, True  # Don't write, success, source updated
-            else:
-                return False, False, False  # Update failed
-        elif choice == "c":
-            # Cancel entire operation
-            console.print("Operation cancelled")
-            sys.exit(0)
-        # choice == 'n': continue with warn behavior
+                return DifferenceDecision(False, SUCCESS, source_updated=True)
+            return DifferenceDecision(False, ERROR)
+        if choice == "c":
+            raise OperationCancelled
 
-    return False, False, False  # Don't write, not success, no update
-
-
-def write_content_to_file(
-    f: TextIO,
-    content: str,
-    partial: Path,
-    last: bool,
-    is_new: bool,
-) -> None:
-    """Write content to file handle and print appropriate action.
-
-    Args:
-        f: File handle to write to
-        content: Content to write
-        partial: Path to file for logging
-        last: Whether this is the last file being processed
-        is_new: Whether this is a new file
-    """
-    if is_new:
-        print_action(Action.NEW, partial, last=last)
-    else:
-        print_action(Action.WRITE, partial, last=last)
-    f.seek(0)
-    f.write(content)
-    f.truncate()
-
-
-def write_to_file(
-    block: ParsedData,
-    content: str,
-    f: TextIO,
-    last: bool,
-    partial: Path,
-    warn: bool,
-    update: bool,
-    newfile: bool,
-    comment_overrides: dict[str, Comment] | None = None,
-) -> tuple[bool, bool]:
-    """Write the content to the file if it differs from the current contents.
-
-    Show a diff if the file contents differ and the warn flag is set.
-
-    Returns:
-        Tuple of (success, source_was_updated)
-    """
-    # Read current file contents
-    current_contents, error_msg = read_file_content(f)
-    if current_contents is None:
-        show_error(Action.WRITE, str(partial), error_msg)
-        return False, False
-
-    # Check if content differs
-    if current_contents != content:
-        should_write, success, source_updated = handle_file_difference(
-            block,
-            content,
-            current_contents,
-            partial,
-            warn,
-            update,
-            comment_overrides=comment_overrides,
-        )
-        if should_write:
-            write_content_to_file(f, content, partial, last, newfile)
-        return success, source_updated
-    else:
-        print_action(Action.UNCHANGED, partial, last=last)
-        return True, False
+    return DifferenceDecision(False, DIFFERENCES)
 
 
 def remove_common_path(a: Path, b: Path, prefix: str = "") -> tuple[Path, Path]:

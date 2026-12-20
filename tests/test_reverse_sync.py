@@ -19,6 +19,7 @@ from click.testing import CliRunner
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from chopper.chopper import (
+    ChopResult,
     CommentType,
     chop,
 )
@@ -85,7 +86,7 @@ document.addEventListener("DOMContentLoaded", function() {
 
     def run_chopper_command(
         self, chopper_file: Path, warn: bool = False, update: bool = False
-    ) -> bool:
+    ) -> ChopResult:
         """
         Helper to run chopper command programmatically.
 
@@ -263,11 +264,14 @@ class TestUserDecisions(TestReverseSyncFunctionality):
         js_file.write_text("console.log('CANCELLED TEST');")
 
         # Mock user input to cancel on first prompt
+        from chopper.chopper import OperationCancelled as CurrentOperationCancelled
+
         with (
             patch("chopper.chopper.click.prompt", return_value="c"),
-            pytest.raises(SystemExit),
+            pytest.raises(CurrentOperationCancelled),
         ):
             self.run_chopper_command(chopper_file, warn=True, update=True)
+        assert chopper_file.read_text() == original_content
 
         # Verify chopper file was NOT modified at all
         assert chopper_file.read_text() == original_content
@@ -467,7 +471,7 @@ class TestErrorHandling(TestReverseSyncFunctionality):
         # Should handle gracefully and report files don't exist
         success = self.run_chopper_command(chopper_file, warn=True, update=True)
 
-        assert success is False, "Should fail when destination files don't exist"
+        assert not success, "Should report differences when destinations are missing"
 
         # Verify destination files were not created in warn+update mode
         css_file = self.css_dir / "components" / "hero.css"
@@ -506,7 +510,7 @@ class TestErrorHandling(TestReverseSyncFunctionality):
                 )
 
             # Should fail when trying to read the unreadable file
-            assert success is False, "Should fail when cannot read destination file"
+            assert not success, "Should fail when cannot read destination file"
 
         finally:
             # Restore permissions for cleanup

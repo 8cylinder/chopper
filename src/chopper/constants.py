@@ -18,9 +18,6 @@ CONFIG_FILE_NAMES = [
     ".env",
 ]
 
-# File size limits (10MB default)
-MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
-
 
 class Comment(NamedTuple):
     """Comment style definition with opening and closing markers."""

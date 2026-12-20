@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from chopper.chopper import (
     ChopperParser,
+    ChopResult,
     CommentType,
     chop,
 )
@@ -65,7 +66,7 @@ class TestChopperBase:
 
     def run_chopper(
         self, chopper_file: Path, warn: bool = False, update: bool = False
-    ) -> bool:
+    ) -> ChopResult:
         """Helper to run chopper programmatically."""
         types = self.get_types_dict()
         return chop(
@@ -273,22 +274,10 @@ console.log("This should work");
         chopper_file = self.create_chopper_file("test.chopper.html", content)
         success = self.run_chopper(chopper_file)
 
-        # HTML parser behavior with malformed HTML is unpredictable.
-        # The important thing is that chopper returns a result without crashing.
-        assert isinstance(success, bool)
-
-        # If any files were created, they should have valid content
-        js_file = self.js_dir / "good.js"
-        css_file = self.css_dir / "unclosed.css"
-
-        # Check that if files were created, they have reasonable content
-        if js_file.exists():
-            js_content = js_file.read_text()
-            assert "console.log" in js_content, "JS file should have expected content"
-
-        if css_file.exists():
-            css_content = css_file.read_text()
-            assert ".unclosed" in css_content, "CSS file should have expected content"
+        assert success.status.value == "error"
+        assert not success
+        assert not (self.js_dir / "good.js").exists()
+        assert not (self.css_dir / "unclosed.css").exists()
 
     def test_nested_same_tags(self):
         """Test nested tags of the same type."""
@@ -518,11 +507,14 @@ class TestCliModes(TestChopperBase):
         css_file2.write_text(".modified-second { color: yellow; }")
 
         # Mock user canceling on first prompt
+        from chopper.chopper import OperationCancelled as CurrentOperationCancelled
+
         with (
             patch("chopper.chopper.click.prompt", return_value="c"),
-            pytest.raises(SystemExit),
+            pytest.raises(CurrentOperationCancelled),
         ):
             self.run_chopper(chopper_file, warn=True, update=True)
+        assert chopper_file.read_text() == original_chopper_content
 
         # Check that chopper file was NOT modified at all
         chopper_content = chopper_file.read_text()
@@ -1281,6 +1273,8 @@ class TestErrorHandling(TestChopperBase):
 
         if "chopper.chopper" in sys.modules:
             importlib.reload(sys.modules["chopper.chopper"])
+        if "chopper.cli" in sys.modules:
+            importlib.reload(sys.modules["chopper.cli"])
 
         # Call parent teardown last
         super().teardown_method()
@@ -1292,9 +1286,7 @@ class TestErrorHandling(TestChopperBase):
         non_existent_file = str(self.temp_dir / "does_not_exist.chopper.html")
         types = self.get_types_dict()
 
-        # Should raise FileNotFoundError for non-existent file
-        with pytest.raises(FileNotFoundError):
-            chop(non_existent_file, types, CommentType.NONE)
+        assert not chop(non_existent_file, types, CommentType.NONE)
 
     def test_invalid_chopper_file_content(self):
         """Test handling of files that aren't valid chopper files."""
@@ -1318,9 +1310,10 @@ console.log("unclosed style above");
         )
         success = self.run_chopper(malformed_file)
 
-        # Should not crash, but behavior with malformed HTML is parser-dependent
-        # The fact we got here without an exception means it handled it gracefully
-        assert isinstance(success, bool), "Should return a boolean result"
+        assert success.status.value == "error"
+        assert not success
+        assert not (self.css_dir / "malformed.css").exists()
+        assert not (self.js_dir / "malformed.js").exists()
 
     def test_readonly_destination_directory(self):
         """Test handling when destination directory is read-only."""
@@ -1343,7 +1336,7 @@ console.log("unclosed style above");
         try:
             # Should handle PermissionError gracefully and return False
             success = self.run_chopper(chopper_file)
-            assert success is False, "Should fail when directory is read-only"
+            assert not success, "Should fail when directory is read-only"
 
         finally:
             # Restore original permissions for cleanup
@@ -1463,6 +1456,8 @@ class TestEnvironmentConfiguration(TestChopperBase):
 
         if "chopper.chopper" in sys.modules:
             importlib.reload(sys.modules["chopper.chopper"])
+        if "chopper.cli" in sys.modules:
+            importlib.reload(sys.modules["chopper.cli"])
 
         # Call parent teardown last
         super().teardown_method()
@@ -1915,7 +1910,7 @@ class TestBatchProcessingGracefulDegradation(TestChopperBase):
         try:
             # Process second file - should fail gracefully without sys.exit
             result2 = self.run_chopper(file2)
-            assert result2 is False, "Second file should fail due to permissions"
+            assert not result2, "Second file should fail due to permissions"
         finally:
             # Restore permissions
             self.css_dir.chmod(original_mode)
