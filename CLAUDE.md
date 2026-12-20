@@ -82,7 +82,7 @@ make check
   completion script
 - **`src/chopper/chopper.py`**: Core parsing and file splitting logic
 - **`ChopperParser`** (in chopper.py): HTML parser that extracts `<script>`,
-  `<style>`, and `<chopper>` tags with `chopper:file` attributes
+  `<style>`, `<chop>`, and `<chopper>` tags with `chopper:file` attributes
 - **File watching**: Uses `watchdog` library for real-time file monitoring
 
 ### Key Concepts
@@ -123,6 +123,10 @@ The tool automatically searches upwards for configuration files in this order:
 3. `.env.chopper`
 4. `.env`
 
+Only `CHOPPER_*` keys are loaded, and existing environment variables take
+precedence. Files are read and written as UTF-8, and replacements are atomic.
+See the README for the path, parser, watch-mode, and exit-status contracts.
+
 Use `chopper --config` to print the path that would be used. It exits with
 status 1 when no configuration file is found.
 
@@ -144,6 +148,7 @@ Supports various comment types for generated files:
 - `click>=8` - CLI framework
 - `python-dotenv>=1.0.1` - Environment variable loading
 - `typing-extensions>=4.12.2` - Type system extensions
+- `rich>=13.0.0` - Terminal output
 - `watchdog>=6.0.0` - File system monitoring
 
 **Development**:
@@ -152,6 +157,7 @@ Supports various comment types for generated files:
 - `ty>=1.5.0` - Static type checking
 - `pudb>=2024.1.3` - Visual debugger
 - `pytest>=7.0.0` - Test runner
+- `pytest-cov>=7.1.0` - Coverage reporting
 - `ruff>=0.9.4` - Fast Python linter/formatter
 
 ## Testing

@@ -16,7 +16,7 @@ then handled by whatever build tool you use, such as webpack.
 - **Reverse sync**: Update source files when destination files change
   (`--update`)
 - **Watch mode**: Automatically process files as they change
-- **Security**: Path traversal protection and safe file operations
+- **File safety**: Atomic writes, path validation, and explicit UTF-8 handling
 - **Flexible configuration**: CLI arguments, environment variables, or
   `.env` files
 - **Bash completions**: Generate a static completion script with
@@ -131,27 +131,45 @@ chopper --warn --update src/chopper -s src/js -c src/css -m src/views
 
 When using `--update`, you'll be prompted for each changed file:
 - `y` - Update the chopper file with the destination changes
-- `n` - Skip this file
-- `c` - Cancel the entire operation
+- `n` - Skip this file; differences remain
+- `c` - Stop prompting and leave remaining files untouched
+
+Each accepted update is committed atomically. Updates accepted before a later
+skip or cancel remain applied; the skipped or cancelled file is unchanged.
 
 **Note:** `--update` requires the `--warn` flag and cannot be used with `--watch`.
 
-### Security
+### File handling and safety
 
-Chopper includes robust security features to prevent path traversal attacks and
-ensure safe file operations:
+- Chopper reads and writes UTF-8 text. Generated destination files use LF line
+  endings. Reverse sync preserves the source file's existing line-ending style.
+- Destination and source files are replaced atomically. A failed replacement
+  leaves the original file intact and removes its temporary file.
+- A source file is checked before any destination is written. Unsupported,
+  malformed, duplicate, or unsafe blocks reject the whole source file.
+- Output directories must be configured explicitly and must already exist.
+  Relative output paths cannot escape their configured directory. Absolute
+  paths, parent-directory escapes, and symbolic links in output paths are
+  rejected.
+- Supported block tags are `style`, `script`, `chop`, and `chopper`. Nested
+  chopper blocks, mismatched closing tags, unclosed blocks, duplicate
+  `chopper:file` attributes, and two blocks targeting the same destination are
+  rejected rather than guessed at.
+- These checks protect against unsafe paths in template content. They are not a
+  sandbox against another process changing the filesystem during an operation.
+- Operations are atomic per file, not across a whole multi-file run. If an I/O
+  error occurs partway through a run, earlier files may already be updated;
+  Chopper reports the failure instead of claiming the whole run succeeded.
 
-- **Path validation**: All output paths are validated to prevent writing outside
-  designated directories
-- **Bounded config search**: Configuration file search is limited to 5
-  directories upward
-- **Safe file operations**: Comprehensive error handling for permissions,
-  missing files, and other edge cases
+### Exit statuses
 
-These security measures ensure that chopper can be safely used in automated
-build environments.
+| Status | Meaning |
+| --- | --- |
+| `0` | All requested work completed, or the user cancelled update prompts. |
+| `1` | Differences remain because of warn mode or skipped updates. |
+| `2` | One or more files could not be processed because of an error. |
 
-### .env
+### .env configuration
 
 Instead of passing the arguments to the command line, they can be set
 in a `.env` file.
@@ -168,9 +186,15 @@ CHOPPER_WATCH=true
 CHOPPER_INDENT="  "
 ```
 
-Chopper will automatically search upward from the current directory for
-configuration files in this order: `.chopper`, `chopper.conf`, `.env.chopper`,
-`.env`
+Chopper searches upward from the current directory for configuration files in
+this order: `.chopper`, `chopper.conf`, `.env.chopper`, `.env`. The search stops
+after five directories. Only variables whose names start with `CHOPPER_` are
+loaded, and variables already set in the process environment take precedence.
+Other entries in the file are ignored.
+
+Discovered configuration is trusted input because it selects source and output
+directories. Do not run Chopper with automatic configuration discovery in a
+repository whose configuration you do not trust.
 
 To print the path of the configuration file Chopper would use:
 
@@ -180,6 +204,15 @@ chopper --config
 
 If no configuration file is found, the command prints an error and exits
 with status 1.
+
+### Watch mode
+
+Watch mode processes created, modified, closed, and moved source files,
+including editors that save by writing a temporary file and renaming it.
+Events are debounced per file. Paths inside configured output directories are
+ignored so generated files do not trigger another run. A failure processing
+one file is reported and does not stop the observer. Output directories should
+not contain source chopper files.
 
 ### Shell completions
 
@@ -282,16 +315,18 @@ uv run pytest tests/test_reverse_sync.py
 uv run pytest tests/test_reverse_sync.py::TestBasicUpdateFlow
 uv run pytest tests/test_reverse_sync.py::TestBasicUpdateFlow::test_basic_update_flow_css
 
-# Run tests with coverage (if coverage is installed)
-uv run pytest --cov=src/chopper tests/
+# Run tests with coverage
+uv run pytest --cov
 ```
 
 The test suite includes tests for:
 - **Core functionality**: File parsing, content extraction, directory handling
 - **Reverse sync**: `--warn --update` interactive functionality
-- **Security**: Path traversal protection, malicious input handling
-- **Error handling**: Permissions, missing files, malformed HTML
-- **CLI validation**: Flag combinations, argument validation
+- **File safety**: Atomic writes, path checks, symlinks, encoding, line endings
+- **Parsing**: Ambiguous markup, duplicate targets, inline blocks
+- **Watch mode**: Debounced events, atomic-save renames, ignored outputs
+- **Configuration**: `CHOPPER_*` filtering and environment precedence
+- **CLI validation**: Exit statuses, flag combinations, argument validation
 - **Base CLI options**: Help, config discovery, and bash completion generation
 - **Edge cases**: Empty files, special characters, large files, unbalanced tags
 

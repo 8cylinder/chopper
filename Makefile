@@ -13,13 +13,13 @@ type:
 	uv run ty check
 
 test:
-	uv run pytest
+	uv run pytest --cov
 
 check:
 	uv run ruff format --check .
 	uv run ruff check .
 	uv run ty check
-	uv run pytest
+	uv run pytest --cov
 
 install:
 	uv tool install --editable --force .

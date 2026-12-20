@@ -37,6 +37,7 @@ dev = [
     "ipython>=8.30.0",
     "pudb>=2024.1.3",
     "pytest>=7.0.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.9.4",
     "ty>=1.5.0",
 ]
@@ -47,3 +48,11 @@ Issues = "https://github.com/8cylinder/chopper/issues"
 
 [tool.ty.rules]
 all = "error"
+
+[tool.coverage.run]
+branch = true
+source = ["chopper"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
