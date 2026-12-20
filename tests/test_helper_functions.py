@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Unit tests for refactored helper functions in chopper.
 
@@ -7,21 +6,22 @@ refactoring to ensure they work correctly in isolation.
 """
 
 import io
-import pytest
+import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch, MagicMock
-import sys
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 # Add src to path so we can import chopper modules
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from chopper.chopper import (
-    validate_and_resolve_output_path,
-    open_file_for_write,
-    handle_file_difference,
-    read_file_content,
     ParsedData,
+    handle_file_difference,
+    open_file_for_write,
+    read_file_content,
+    validate_and_resolve_output_path,
 )
 
 
@@ -201,7 +201,7 @@ class TestOpenFileForWrite:
             file_path.chmod(0o444)  # Read-only
 
             try:
-                handle, is_new, error_msg = open_file_for_write(file_path, False)
+                handle, _is_new, error_msg = open_file_for_write(file_path, False)
 
                 # Behavior depends on OS/permissions
                 # If we got a handle, close it
@@ -434,10 +434,10 @@ class TestHandleFileDifference:
     @patch("chopper.chopper.show_diff")
     @patch("chopper.chopper.remove_common_path")
     @patch("chopper.chopper.prompt_for_update")
-    @patch("click.echo")
+    @patch("chopper.chopper.console.print")
     def test_warn_and_update_user_cancels(
         self,
-        mock_echo,
+        mock_print,
         mock_prompt,
         mock_remove_path,
         mock_show_diff,
@@ -473,7 +473,7 @@ class TestHandleFileDifference:
                 update=True,
             )
 
-        mock_echo.assert_called_with("Operation cancelled")
+        mock_print.assert_called_with("Operation cancelled")
 
     @patch("chopper.chopper.show_error")
     @patch("chopper.chopper.show_diff")

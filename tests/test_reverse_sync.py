@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Test suite for chopper reverse sync functionality (--warn --update).
 
@@ -6,22 +5,22 @@ This module tests the ability to update chopper source files with changes
 made to destination files, providing interactive prompts for user approval.
 """
 
-import pytest
-import tempfile
-import shutil
 import os
+import shutil
+import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from typing import Dict
-import sys
+
+import pytest
 from click.testing import CliRunner
 
 # Add src to path so we can import chopper modules
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from chopper.chopper import (
-    chop,
     CommentType,
+    chop,
 )
 from chopper.cli import main
 
@@ -76,7 +75,7 @@ document.addEventListener("DOMContentLoaded", function() {
 </chop>"""
         return self.create_test_chopper_file("hero.chopper.html", content)
 
-    def get_types_dict(self) -> Dict[str, str]:
+    def get_types_dict(self) -> dict[str, str]:
         """Get the types dictionary for file destinations."""
         return {
             "style": str(self.css_dir),
@@ -264,9 +263,11 @@ class TestUserDecisions(TestReverseSyncFunctionality):
         js_file.write_text("console.log('CANCELLED TEST');")
 
         # Mock user input to cancel on first prompt
-        with patch("chopper.chopper.click.prompt", return_value="c"):
-            with pytest.raises(SystemExit):  # Should exit when cancelled
-                self.run_chopper_command(chopper_file, warn=True, update=True)
+        with (
+            patch("chopper.chopper.click.prompt", return_value="c"),
+            pytest.raises(SystemExit),
+        ):
+            self.run_chopper_command(chopper_file, warn=True, update=True)
 
         # Verify chopper file was NOT modified at all
         assert chopper_file.read_text() == original_content
@@ -591,7 +592,7 @@ class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
         instances. We need to import fresh to get the current module's
         versions.
         """
-        from chopper.chopper import chop, CommentType
+        from chopper.chopper import CommentType, chop
 
         return chop, CommentType
 

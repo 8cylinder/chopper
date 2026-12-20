@@ -60,7 +60,7 @@ make check
 
 ```bash
 # Type checking
-uv run mypy --strict src/
+uv run ty check
 
 # Linting
 uv run ruff check
@@ -149,7 +149,7 @@ Supports various comment types for generated files:
 **Development**:
 
 - `ipython>=8.30.0` - Enhanced REPL
-- `mypy>=1.13.0` - Static type checking
+- `ty>=1.5.0` - Static type checking
 - `pudb>=2024.1.3` - Visual debugger
 - `pytest>=7.0.0` - Test runner
 - `ruff>=0.9.4` - Fast Python linter/formatter

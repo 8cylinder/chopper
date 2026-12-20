@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Comprehensive test suite for chopper functionality.
 
@@ -10,22 +9,23 @@ This module tests all core chopper functionality including:
 - Edge cases and security validation
 """
 
-import pytest
-import tempfile
+import os
 import shutil
+import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from typing import Dict
-import sys
-import os
+
+import pytest
+from typing_extensions import override
 
 # Add src to path so we can import chopper modules
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from chopper.chopper import (
-    chop,
     ChopperParser,
     CommentType,
+    chop,
 )
 
 
@@ -55,7 +55,7 @@ class TestChopperBase:
         file_path.write_text(content)
         return file_path
 
-    def get_types_dict(self) -> Dict[str, str]:
+    def get_types_dict(self) -> dict[str, str]:
         """Get the types dictionary for file destinations."""
         return {
             "style": str(self.css_dir),
@@ -273,11 +273,9 @@ console.log("This should work");
         chopper_file = self.create_chopper_file("test.chopper.html", content)
         success = self.run_chopper(chopper_file)
 
-        # HTML parser behavior with malformed HTML is unpredictable
-        # The important thing is that chopper doesn't crash
-        assert success or not success, (
-            "Chopper should handle malformed HTML gracefully without crashing"
-        )
+        # HTML parser behavior with malformed HTML is unpredictable.
+        # The important thing is that chopper returns a result without crashing.
+        assert isinstance(success, bool)
 
         # If any files were created, they should have valid content
         js_file = self.js_dir / "good.js"
@@ -520,9 +518,11 @@ class TestCliModes(TestChopperBase):
         css_file2.write_text(".modified-second { color: yellow; }")
 
         # Mock user canceling on first prompt
-        with patch("chopper.chopper.click.prompt", return_value="c"):
-            with pytest.raises(SystemExit):
-                self.run_chopper(chopper_file, warn=True, update=True)
+        with (
+            patch("chopper.chopper.click.prompt", return_value="c"),
+            pytest.raises(SystemExit),
+        ):
+            self.run_chopper(chopper_file, warn=True, update=True)
 
         # Check that chopper file was NOT modified at all
         chopper_content = chopper_file.read_text()
@@ -702,9 +702,11 @@ padding: 10px;
 }""")
 
         # Set custom indentation (4 spaces) and update
-        with patch.dict(os.environ, {"CHOPPER_INDENT": "    "}):  # 4 spaces
-            with patch("chopper.chopper.click.prompt", return_value="y"):
-                self.run_chopper(chopper_file, warn=True, update=True)
+        with (
+            patch.dict(os.environ, {"CHOPPER_INDENT": "    "}),  # 4 spaces
+            patch("chopper.chopper.click.prompt", return_value="y"),
+        ):
+            self.run_chopper(chopper_file, warn=True, update=True)
 
         updated_content = chopper_file.read_text()
         lines = updated_content.splitlines()
@@ -1245,11 +1247,13 @@ console.log("no comments");
 class TestErrorHandling(TestChopperBase):
     """Test error handling and edge cases."""
 
+    @override
     def setup_method(self):
         """Store original working directory and call parent setup."""
         super().setup_method()
         self._original_cwd = os.getcwd()
 
+    @override
     def teardown_method(self):
         """Extended cleanup to ensure test isolation."""
         # Ensure we're back in the original working directory
@@ -1283,7 +1287,7 @@ class TestErrorHandling(TestChopperBase):
 
     def test_chopper_file_not_found(self):
         """Test handling of non-existent chopper files."""
-        from chopper.chopper import chop, CommentType
+        from chopper.chopper import CommentType, chop
 
         non_existent_file = str(self.temp_dir / "does_not_exist.chopper.html")
         types = self.get_types_dict()
@@ -1425,11 +1429,13 @@ console.log("Emoji test: 🚁🎉");
 class TestEnvironmentConfiguration(TestChopperBase):
     """Test .env file functionality and environment variable handling."""
 
+    @override
     def setup_method(self):
         """Store original working directory and call parent setup."""
         super().setup_method()
         self._original_cwd = os.getcwd()
 
+    @override
     def teardown_method(self):
         """Extended cleanup to remove environment variables and restore working directory."""
         # Ensure we're back in the original working directory
@@ -1724,6 +1730,7 @@ CHOPPER_COMMENTS=none"""
 
         # Should find .chopper over .env due to search order
         found_priority = find_file_upwards(nested_dir, [".chopper", ".env"])
+        assert found_priority is not None
         assert found_priority.resolve() == priority_config.resolve(), (
             "Should find higher priority config file"
         )
@@ -1736,6 +1743,7 @@ CHOPPER_COMMENTS=none"""
         assert found_with_limit is None, "Should not find config beyond max depth"
 
         found_without_limit = find_file_upwards(deep_nested, [".env"], max_depth=10)
+        assert found_without_limit is not None
         assert found_without_limit.resolve() == config_file.resolve(), (
             "Should find config within max depth"
         )
@@ -1801,7 +1809,7 @@ font-size: 16px;
                         line.startswith(expected_indent) for line in indented_lines
                     )
                     assert has_correct_indent, (
-                        f"Should use correct indentation '{repr(expected_indent)}' for {test_name}"
+                        f"Should use correct indentation '{expected_indent!r}' for {test_name}"
                     )
 
     def test_corrupted_env_file(self):
@@ -1929,10 +1937,10 @@ class TestConstantsModule(TestChopperBase):
         """Test that constants module exports are accessible."""
         from chopper.constants import (
             CHOPPER_FILE_EXTENSION,
-            MAX_CONFIG_SEARCH_DEPTH,
-            CONFIG_FILE_NAMES,
             COMMENT_CLIENT_STYLES,
             COMMENT_SERVER_STYLES,
+            CONFIG_FILE_NAMES,
+            MAX_CONFIG_SEARCH_DEPTH,
             TREE_BRANCH,
             TREE_LAST,
             TREE_PIPE,
@@ -1951,9 +1959,9 @@ class TestConstantsModule(TestChopperBase):
         assert "twig" in COMMENT_CLIENT_STYLES
 
         # Verify tree symbols exist
-        assert TREE_BRANCH
-        assert TREE_LAST
-        assert TREE_PIPE
+        assert TREE_BRANCH == "├─ "
+        assert TREE_LAST == "└─ "
+        assert TREE_PIPE == "┆ "
 
     def test_comment_namedtuple_functionality(self):
         """Test that Comment NamedTuple works correctly."""
@@ -1965,8 +1973,9 @@ class TestConstantsModule(TestChopperBase):
         assert test_comment.close == " */"
 
         # Test immutability (should raise AttributeError)
+        attr = "open"
         with pytest.raises(AttributeError):
-            test_comment.open = "<!--"
+            setattr(test_comment, attr, "<!--")
 
     def test_backward_compatibility_aliases(self):
         """Test that backward compatibility aliases work."""
@@ -2070,7 +2079,7 @@ class TestCommentRelativePaths(TestChopperBase):
         destination.
         """
         # Import locally to handle module reload by other tests
-        from chopper.chopper import chop, CommentType
+        from chopper.chopper import CommentType, chop
 
         content = """<style chopper:file="test.css">
 .test { color: blue; }
@@ -2147,7 +2156,7 @@ class TestCommentRelativePaths(TestChopperBase):
         This verifies normal operation (initial run) still works correctly.
         """
         # Import locally to handle module reload by other tests
-        from chopper.chopper import chop, CommentType
+        from chopper.chopper import CommentType, chop
 
         content = """<script chopper:file="test.js">
 console.log("hello");
@@ -2218,8 +2227,9 @@ console.log("hello");
     def test_comments_relative_path_multiple_file_types(self):
         """Test relative paths in comments for all file types."""
         # Import locally to handle module reload by other tests
-        from chopper.chopper import chop, CommentType
         import re
+
+        from chopper.chopper import CommentType, chop
 
         content = """<style chopper:file="styles/main.css">
 .main { color: red; }
@@ -2311,7 +2321,7 @@ function init() {}
         path.
         """
         # Import locally to handle module reload by other tests
-        from chopper.chopper import chop, CommentType
+        from chopper.chopper import CommentType, chop
 
         content = """<style chopper:file="test.css">
 .test { color: blue; }

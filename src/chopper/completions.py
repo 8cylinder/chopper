@@ -13,6 +13,9 @@ import subprocess
 from pathlib import Path
 
 import click
+from rich.markup import escape
+
+from .output import console
 
 APP_NAME = "chopper"
 BASH_MIN_VERSION = (4, 4)
@@ -186,7 +189,12 @@ def bash_version_warning() -> str | None:
 
 def print_install_message(path: Path) -> None:
     """Print the installed path and how to source it."""
-    click.echo(f"Completion script written to {path}")
-    click.echo()
-    click.echo("To enable completions in the current terminal, run:")
-    click.echo(f"  source {path}")
+    displayed_path = escape(str(path))
+    console.print(
+        f"Completion script written to {displayed_path}",
+        highlight=False,
+        soft_wrap=True,
+    )
+    console.print()
+    console.print("To enable completions in the current terminal, run:")
+    console.print(f"  source {displayed_path}", highlight=False, soft_wrap=True)

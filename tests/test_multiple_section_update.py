@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from chopper.chopper import chop, CommentType
+from chopper.chopper import CommentType, chop
 
 
 class TestMultipleSectionUpdate:

@@ -21,7 +21,7 @@ then handled by whatever build tool you use, such as webpack.
   `.env` files
 - **Bash completions**: Generate a static completion script with
   `--completions`
-- **Type safe**: Full mypy --strict compliance
+- **Type safe**: Strict ty type checking
 - **Well tested**: Comprehensive pytest suite covering all functionality
 
 
@@ -257,7 +257,7 @@ make test
 make check
 
 # Type checking
-uv run mypy --strict src/
+uv run ty check
 
 # Code formatting
 uv run ruff format

@@ -1,17 +1,23 @@
+import importlib.metadata
 import os
 import sys
-import click
+import time
 from pathlib import Path
-import importlib.metadata
-from watchdog.events import FileSystemEventHandler, FileSystemEvent
+
+import click
+from rich.markup import escape
+from typing_extensions import override
+from watchdog.events import FileSystemEvent, FileSystemEventHandler
+from watchdog.observers import Observer
+
 from .chopper import (
+    CHOPPER_NAME,
+    Action,
+    CommentType,
     chop,
     find_chopper_files,
     find_file_upwards,
     show_error,
-    CommentType,
-    Action,
-    CHOPPER_NAME,
 )
 from .completions import (
     bash_version_warning,
@@ -19,24 +25,31 @@ from .completions import (
     print_install_message,
 )
 from .constants import CONFIG_FILE_NAMES, Comment, parse_comment_overrides
-import time  # noqa
-from watchdog.observers import Observer
+from .output import console, error_console
 
 __version__ = importlib.metadata.version("chopper")
 
 
 def print_debug_info(locals_dict: dict[str, str | bool | Path | CommentType]) -> None:
     """Print debug information about locals and environment variables."""
-    print()
-    click.secho("Locals:", bold=True)
+    console.print()
+    console.print("[bold]Locals:[/]")
     for key, value in locals_dict.items():
-        print(f"{key:10} {value}")
-    print()
-    click.secho("Environment variables:", bold=True)
+        console.print(
+            f"{escape(key):10} {escape(str(value))}",
+            highlight=False,
+            soft_wrap=True,
+        )
+    console.print()
+    console.print("[bold]Environment variables:[/]")
     for key, value in os.environ.items():
         if key.startswith("CHOPPER_"):
-            print(f"{key:20}{value}")
-    print()
+            console.print(
+                f"{escape(key):20}{escape(value)}",
+                highlight=False,
+                soft_wrap=True,
+            )
+    console.print()
 
 
 def validate_command_flags(update: bool, warn: bool, watch: bool) -> None:
@@ -46,11 +59,11 @@ def validate_command_flags(update: bool, warn: bool, watch: bool) -> None:
         SystemExit: If flag combination is invalid
     """
     if update and not warn:
-        click.echo("Error: --update requires --warn flag", err=True)
+        error_console.print("[red]Error: --update requires --warn flag[/]")
         sys.exit(1)
 
     if update and watch:
-        click.echo("Error: --update cannot be used with --watch", err=True)
+        error_console.print("[red]Error: --update cannot be used with --watch[/]")
         sys.exit(1)
 
 
@@ -67,7 +80,7 @@ def print_config_path(ctx: click.Context, param: click.Parameter, value: bool) -
             f"(searched upward from {Path.cwd()} for: {searched})"
         )
 
-    click.echo(str(config))
+    console.print(escape(str(config)), highlight=False, soft_wrap=True)
     ctx.exit()
 
 
@@ -86,8 +99,8 @@ def install_completions(
     print_install_message(path)
 
     warning = bash_version_warning()
-    if warning:
-        click.echo(warning, err=True)
+    if warning is not None:
+        error_console.print(f"[yellow]{escape(warning)}[/]", soft_wrap=True)
 
     ctx.exit()
 
@@ -176,7 +189,7 @@ def start_watch_mode(
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        click.echo("\nChopper watch ended.")
+        console.print("\nChopper watch ended.")
     finally:
         observer.stop()
         observer.join()
@@ -207,6 +220,7 @@ class ChopEventHandler(FileSystemEventHandler):
         self.comment_overrides = comment_overrides
         self._last_processed = {}
 
+    @override
     def on_any_event(self, event: FileSystemEvent) -> None:
         path = Path(str(event.src_path))
         is_chopper_file = path.is_file() and path.name.endswith(CHOPPER_NAME)
@@ -232,44 +246,85 @@ class ChopEventHandler(FileSystemEventHandler):
         return result
 
 
-# fmt: off
 CONTEXT_SETTINGS = {
     "help_option_names": ["-h", "--help"],
     "token_normalize_func": lambda x: x.lower(),
 }
-@click.command(context_settings=CONTEXT_SETTINGS)
-@click.argument("source", envvar="CHOPPER_SOURCE_DIR",
-                type=click.Path(exists=True, path_type=Path, file_okay=True, dir_okay=True))
 
-@click.option("--script-dir", "-s", envvar="CHOPPER_SCRIPT_DIR",
-              type=click.Path(exists=True, path_type=Path, file_okay=False),
-              help="Destination for the script files.")
-@click.option("--style-dir", "-c", envvar="CHOPPER_STYLE_DIR",
-              type=click.Path(exists=True, path_type=Path, file_okay=False),
-              help="Destination for the style files.")
-@click.option("--html-dir", "-m", envvar="CHOPPER_HTML_DIR",
-              type=click.Path(exists=True, path_type=Path, file_okay=False),
-              help="Destination for the html files.")
-@click.option("--comments", envvar="CHOPPER_COMMENTS",
-              default=CommentType.NONE,
-              type=click.Choice(CommentType),
-              help="What comments to use for the chopped files. Default is none.")
-@click.option("--warn/--overwrite", "-w/-o", envvar="CHOPPER_WARN", default=True,
-              help=("On initial run, warn when the file contents differs instead of overwriting it. "
-                    "Note that while watching, overwrite is always true."))
-@click.option("--watch/--no-watch", envvar="CHOPPER_WATCH", default=False,
-              help="Watch the source directory for changes and re-chop the files.")
-@click.option("--update", is_flag=True,
-              help="Interactively update chopper files with destination changes. Requires --warn.")
+
+@click.command(context_settings=CONTEXT_SETTINGS)
+@click.argument(
+    "source",
+    envvar="CHOPPER_SOURCE_DIR",
+    type=click.Path(exists=True, path_type=Path, file_okay=True, dir_okay=True),
+)
+@click.option(
+    "--script-dir",
+    "-s",
+    envvar="CHOPPER_SCRIPT_DIR",
+    type=click.Path(exists=True, path_type=Path, file_okay=False),
+    help="Destination for the script files.",
+)
+@click.option(
+    "--style-dir",
+    "-c",
+    envvar="CHOPPER_STYLE_DIR",
+    type=click.Path(exists=True, path_type=Path, file_okay=False),
+    help="Destination for the style files.",
+)
+@click.option(
+    "--html-dir",
+    "-m",
+    envvar="CHOPPER_HTML_DIR",
+    type=click.Path(exists=True, path_type=Path, file_okay=False),
+    help="Destination for the html files.",
+)
+@click.option(
+    "--comments",
+    envvar="CHOPPER_COMMENTS",
+    default=CommentType.NONE,
+    type=click.Choice(CommentType),
+    help="What comments to use for the chopped files. Default is none.",
+)
+@click.option(
+    "--warn/--overwrite",
+    "-w/-o",
+    envvar="CHOPPER_WARN",
+    default=True,
+    help=(
+        "On initial run, warn when the file contents differs instead of overwriting it. "
+        "Note that while watching, overwrite is always true."
+    ),
+)
+@click.option(
+    "--watch/--no-watch",
+    envvar="CHOPPER_WATCH",
+    default=False,
+    help="Watch the source directory for changes and re-chop the files.",
+)
+@click.option(
+    "--update",
+    is_flag=True,
+    help="Interactively update chopper files with destination changes. Requires --warn.",
+)
 @click.option("--debug", is_flag=True, help="Print debug information.")
-@click.option("--config", is_flag=True, is_eager=True, expose_value=False,
-              callback=print_config_path,
-              help="Print the path to the configuration file and exit.")
-@click.option("--completions", is_flag=True, is_eager=True,
-              expose_value=False, callback=install_completions,
-              help="Write bash completions for chopper and exit.")
+@click.option(
+    "--config",
+    is_flag=True,
+    is_eager=True,
+    expose_value=False,
+    callback=print_config_path,
+    help="Print the path to the configuration file and exit.",
+)
+@click.option(
+    "--completions",
+    is_flag=True,
+    is_eager=True,
+    expose_value=False,
+    callback=install_completions,
+    help="Write bash completions for chopper and exit.",
+)
 @click.version_option(__version__)
-# fmt: on
 def main(
     source: str,
     script_dir: str,
@@ -332,16 +387,22 @@ def main(
     }
 
     success = process_files(
-        chopper_files, types, comments, warn, update,
+        chopper_files,
+        types,
+        comments,
+        warn,
+        update,
         comment_overrides=comment_overrides,
     )
 
     if not success:
-        click.secho("Some files are different", fg="red")
+        console.print("[red]Some files are different[/]")
         sys.exit(1)
 
     if watch:
         start_watch_mode(
-            source, types, comments,
+            source,
+            types,
+            comments,
             comment_overrides=comment_overrides,
         )

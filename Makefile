@@ -10,7 +10,7 @@ lint:
 	uv run ruff check --fix .
 
 type:
-	uv run mypy --strict src/
+	uv run ty check
 
 test:
 	uv run pytest
@@ -18,7 +18,7 @@ test:
 check:
 	uv run ruff format --check .
 	uv run ruff check .
-	uv run mypy --strict src/
+	uv run ty check
 	uv run pytest
 
 install:

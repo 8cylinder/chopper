@@ -3,24 +3,28 @@ import errno
 import io
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from html.parser import HTMLParser
 from pathlib import Path
 from textwrap import dedent
 from typing import Any, NamedTuple, TextIO  # from typing_extensions import TextIO
+
 import click
 from dotenv import load_dotenv
+from rich.markup import escape
+from typing_extensions import override
 
 from .constants import (
     CHOPPER_FILE_EXTENSION,
-    MAX_CONFIG_SEARCH_DEPTH,
-    CONFIG_FILE_NAMES,
     COMMENT_CLIENT_STYLES,
     COMMENT_SERVER_STYLES,
+    CONFIG_FILE_NAMES,
+    MAX_CONFIG_SEARCH_DEPTH,
     Comment,
 )
+from .output import console, error_console
 
 
 def validate_output_path(file_path: str, base_path: str) -> tuple[bool, str]:
@@ -112,13 +116,10 @@ class Chopped(NamedTuple):
     diff: str | None = None
 
 
-class ChopperLog(NamedTuple):
+@dataclass
+class ChopperLog:
     source: Path
-    chopped: list[Chopped] = []
-
-
-# log = ChopperLog("chopper.html")
-# l.chopped.append(Chopped(Action.CHOP, "style.css", "diff"))
+    chopped: list[Chopped] = field(default_factory=list)
 
 
 class CommentType(Enum):
@@ -138,30 +139,37 @@ def print_action(
     last: bool = False,
 ) -> None:
     """Output information about the action taken by chopper."""
-    choppa = click.style("CHOPPER:", fg="magenta", bold=True)
-    task = click.style(action.value, fg="bright_green")
-    filename = click.style(str(filename), fg="bright_blue")
     tree: str = ""
     date: str = ""
     if action == Action.CHOP:
         now = datetime.now().isoformat(timespec="seconds", sep=",")
-        date = click.style(now, fg="bright_black")
+        date = f"  [bright_black]{escape(now)}[/]"
     else:
         tree = "└─ " if last else "├─ "
-    click.echo(f"{choppa} {tree}{task}  {filename}  {date}")
+    console.print(
+        f"[bold magenta]CHOPPER:[/] {tree}[bright_green]{escape(action.value)}[/]"
+        f"  [bright_blue]{escape(str(filename))}[/]{date}",
+        highlight=False,
+        soft_wrap=True,
+    )
 
 
 def show_error(action: Action, filename: str, msg: str) -> None:
-    choppa = click.style("CHOPPER:", bg="red", bold=True)
-    action_pretty = click.style(action.value, bg="red", bold=True)
-    filename = click.style(filename, fg="bright_blue")
-    click.echo(f"{choppa} ├─ {action_pretty} {msg} {filename}", err=True)
+    error_console.print(
+        "[bold white on red]CHOPPER:[/] ├─ "
+        f"[bold white on red]{escape(action.value)}[/] {escape(msg)} "
+        f"[bright_blue]{escape(filename)}[/]",
+        highlight=False,
+        soft_wrap=True,
+    )
 
 
 def show_warning(msg: str) -> None:
-    choppa = click.style("CHOPPER:", fg="yellow", bold=True)
-    msg_pretty = click.style(msg, fg="yellow")
-    click.echo(f"{choppa} ┆ {msg_pretty}", err=True)
+    error_console.print(
+        f"[bold yellow]CHOPPER:[/] ┆ [yellow]{escape(msg)}[/]",
+        highlight=False,
+        soft_wrap=True,
+    )
 
 
 # Load configuration files securely
@@ -185,7 +193,7 @@ if dot_env := find_file_upwards(Path.cwd(), chopper_confs):
     try:
         if load_dotenv(dot_env) and show_config_message:
             print(f"Using environment vars from: {dot_env}")
-    except Exception as e:
+    except (OSError, UnicodeError, ValueError) as e:
         show_warning(f"Failed to load config file {dot_env}: {e}")
         # Continue execution without config file
 
@@ -251,20 +259,22 @@ class ChopperParser(HTMLParser):
         # Default to standard suffix
         return p.suffix[1:] if p.suffix else ""
 
+    @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in self.tags:
             self.tree.append(tag)
             for attr in attrs:
                 if attr[0] == "chopper:file":
-                    self.path = attr[1] if attr[1] else ""
+                    self.path = attr[1] if attr[1] is not None else ""
                     pos = list(self.getpos())
                     pos[0] -= 1
-                    if start_tag := self.get_starttag_text():
+                    if (start_tag := self.get_starttag_text()) is not None:
                         extra = [len(i) for i in start_tag.split("\n")]
                         for line in extra:
                             pos = [pos[0] + 1, line]
                         self.start = pos
 
+    @override
     def handle_endtag(self, tag: str) -> None:
         if tag in self.tags:
             # Handle malformed HTML with unbalanced tags gracefully
@@ -343,7 +353,7 @@ def strip_chopper_comment(
     all_comment_styles = set(COMMENT_CLIENT_STYLES.values()) | set(
         COMMENT_SERVER_STYLES.values()
     )
-    if comment_overrides:
+    if comment_overrides is not None:
         all_comment_styles |= set(comment_overrides.values())
 
     for style in all_comment_styles:
@@ -466,7 +476,7 @@ def chop(
         block.source_file = source
 
         if comments in (CommentType.CLIENT, CommentType.SERVER) and block.path:
-            if comment_overrides and block.file_type in comment_overrides:
+            if comment_overrides is not None and block.file_type in comment_overrides:
                 comment_style = comment_overrides[block.file_type]
             elif comments == CommentType.CLIENT:
                 comment_style = comment_cs_styles[block.file_type]
@@ -482,7 +492,7 @@ def chop(
             comment_line = f"{comment_style.open}{source_relative} -> {dest_relative}{comment_style.close}"
             block.content = f"\n{comment_line}\n\n{block.content}"
 
-        last = False if block_count != i else True
+        last = block_count == i
         result, source_updated = write_chopped_block(
             block,
             log,
@@ -613,11 +623,11 @@ def open_file_for_write(
 
         # Update existing file
         if partial_file.exists():
-            f = open(partial_file, "r+")
+            f = open(partial_file, "r+")  # noqa: SIM115
             return f, False, ""
         # Create new file
         else:
-            f = open(partial_file, "w")
+            f = open(partial_file, "w")  # noqa: SIM115
             return f, True, ""
 
     except IsADirectoryError:
@@ -662,7 +672,7 @@ def write_chopped_block(
         log.chopped.append(Chopped(Action.MISSMATCH, Path(block.path), error_msg))
         return False, False
 
-    assert partial_file is not None  # mypy hint: validated above
+    assert partial_file is not None  # type check hint: validated above
 
     # Ensure parent directory exists
     if not ensure_parent_directory_exists(partial_file):
@@ -693,8 +703,8 @@ def write_chopped_block(
                 is_new_file,
                 comment_overrides=comment_overrides,
             )
-    except Exception as e:
-        show_error(Action.WRITE, block.source_file, f"Unexpected error: {e}")
+    except (OSError, UnicodeError) as e:
+        show_error(Action.WRITE, block.source_file, f"Write failed: {e}")
         return False, False
 
 
@@ -781,7 +791,7 @@ def handle_file_difference(
                 return False, False, False  # Update failed
         elif choice == "c":
             # Cancel entire operation
-            click.echo("Operation cancelled")
+            console.print("Operation cancelled")
             sys.exit(0)
         # choice == 'n': continue with warn behavior
 
@@ -864,44 +874,58 @@ def remove_common_path(a: Path, b: Path, prefix: str = "") -> tuple[Path, Path]:
     a = Path(prefix, *a_parts)
     b = Path(prefix, *b_parts)
     return a, b
-    # return (prefix + str(a), prefix + str(b))
 
 
 def show_diff(a: str, b: str, fname_a: str, fname_b: str) -> None:
     a_split = a.splitlines()
     b_split = b.splitlines()
-    # a_split = [i.strip() for i in a.splitlines()]
-    # b_split = [i.strip() for i in b.splitlines()]
     context = 3
     diff = difflib.unified_diff(
         a_split, b_split, tofile=fname_a, fromfile=fname_b, n=context
     )
-    # prefix = "         ┆ "
-    prefix = click.style("         │ ", fg="yellow")
-    click.echo(prefix)
-    for i, line in enumerate(diff):
+    prefix = "[yellow]         │ [/]"
+    console.print(prefix, highlight=False, soft_wrap=True)
+    for line in diff:
+        escaped_line = escape(line)
         # header
         if line.startswith("+++"):
-            click.echo(prefix + click.style(line, fg="bright_green"), nl=False)
+            console.print(
+                f"{prefix}[bright_green]{escaped_line}[/]",
+                end="",
+                highlight=False,
+                soft_wrap=True,
+            )
         elif line.startswith("---"):
-            click.echo(prefix + click.style(line, fg="bright_red"), nl=False)
+            console.print(
+                f"{prefix}[bright_red]{escaped_line}[/]",
+                end="",
+                highlight=False,
+                soft_wrap=True,
+            )
         elif line.startswith("@@"):
-            click.echo(
-                prefix
-                + click.style(line, fg="bright_white", bold=True, underline=True),
-                nl=False,
+            console.print(
+                f"{prefix}[bold underline bright_white]{escaped_line}[/]",
+                end="",
+                highlight=False,
+                soft_wrap=True,
             )
         # diff
         elif line.startswith("+"):
-            click.echo(
-                prefix + click.style(line, fg="bright_green"),
-                nl=True,
+            console.print(
+                f"{prefix}[bright_green]{escaped_line}[/]",
+                highlight=False,
+                soft_wrap=True,
             )
         elif line.startswith("-"):
-            click.echo(
-                prefix + click.style(line, fg="bright_red"),
-                nl=True,
+            console.print(
+                f"{prefix}[bright_red]{escaped_line}[/]",
+                highlight=False,
+                soft_wrap=True,
             )
         else:
-            click.echo(prefix + click.style(line, fg="bright_black"))
-    click.echo(prefix)
+            console.print(
+                f"{prefix}[bright_black]{escaped_line}[/]",
+                highlight=False,
+                soft_wrap=True,
+            )
+    console.print(prefix, highlight=False, soft_wrap=True)
