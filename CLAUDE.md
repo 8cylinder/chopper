@@ -158,6 +158,7 @@ Supports various comment types for generated files:
 - `pudb>=2024.1.3` - Visual debugger
 - `pytest>=7.0.0` - Test runner
 - `pytest-cov>=7.1.0` - Coverage reporting
+- `sphinx`, `sphinx-click`, `myst-parser` - Man-page generation
 - `ruff>=0.9.4` - Fast Python linter/formatter
 
 ## Testing
@@ -175,6 +176,7 @@ src/chopper/
 ├── cli.py               # Click-based CLI interface
 ├── completions.py       # Bash completion generation
 ├── constants.py         # Configuration constants and comment styles
+├── output.py            # Rich console configuration and proxies
 └── chopper.py           # Core file parsing and splitting logic
 
 tests/                    # pytest suite

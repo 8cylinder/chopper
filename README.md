@@ -1,102 +1,91 @@
-
 # Chopper 🚁
-*Get to the choppa!* <br><br>
 
+Split one source file containing HTML, CSS, and JavaScript into separate files
+for server-side templates and build tools.
 
-Split a single file into separate files.  This is designed mostly for
-writing partials for server side CMSs.
+Source and issue tracker: <https://github.com/8cylinder/chopper>
 
-Write server side partials with all their parts in one file.  Js, css
-and html are extracted and written to separate files so they can be
-then handled by whatever build tool you use, such as webpack.
+## Requirements
 
-## Features
-
-- **Single-file components**: Keep HTML, CSS, and JavaScript together
-- **Reverse sync**: Update source files when destination files change
-  (`--update`)
-- **Watch mode**: Automatically process files as they change
-- **File safety**: Atomic writes, path validation, and explicit UTF-8 handling
-- **Flexible configuration**: CLI arguments, environment variables, or
-  `.env` files
-- **Bash completions**: Generate a static completion script with
-  `--completions`
-- **Type safe**: Strict ty type checking
-- **Well tested**: Comprehensive pytest suite covering all functionality
-
+- Python 3.11 or newer.
+- bash 4.4 or newer for generated completions.
+- bash-completion 2.18 or newer for automatic completion loading.
+- Gitleaks 8.19 or newer to commit, using the repository hook.
+  See the [Gitleaks installation guide](https://github.com/gitleaks/gitleaks#installing).
+- Linux or macOS.
 
 ## Installation
 
-This is a python package that can be installed with pipx, and it's
-only available by checking out the git repo.  The [UV packaging
-tool](https://docs.astral.sh/uv/getting-started/installation) is used
-to build the package.
+Chopper is installed from a source checkout:
 
-To install it globally,
-
-``` Bash
+```bash
 git clone https://github.com/8cylinder/chopper.git
 cd chopper
-uv build
-uv tool install dist/chopper-X.X.X-py3-none-any.whl
+make sync
+make install
 ```
 
-For an editable development install, run `make install` (or
-`uv tool install --editable --force .`).
+`make install` installs the editable `chopper` command, generates the bash
+completion script, and builds and installs the man page under the user's local
+data directory. It does not require root access.
 
+## Quick start
 
-## Usage
+Create `src/chopper/headline.chopper.html`:
 
-Given a file in `src/chopper/` called `headline.chopper.html`:
-
-``` html
+```html
 <style chopper:file="headline.scss">
-  h1{
-    color: grey;
-    & .title{
-      font-size: 3rem;
-    }
-  }
+  h1 { color: grey; }
 </style>
 
 <script chopper:file="theme/headline.js">
-  console.log('This is a log')
+  console.log("headline loaded");
 </script>
 
-<chopper chopper:file="title.twig">
-  <h1 class="title">{{title}}</h1>
-</chopper>
+<chop chopper:file="title.twig">
+  <h1 class="title">{{ title }}</h1>
+</chop>
 ```
 
-This command will create three new files:
+Generate the output files:
 
-``` bash
-chopper --script=src/js --style=src/scss --html=private/templates src/chopper
+```bash
+chopper --script-dir=src/js --style-dir=src/scss --html-dir=private/templates \
+  src/chopper
 ```
 
-It will walk through all the files in `src/chopper` and process all
-the files that end in `.chopper.html`.  In this case these three files
-will be created:
+Chopper writes:
 
-1. `src/scss/headline.scss`
-1. `src/js/theme/headline.js`
-1. `private/templates/title.twig`
+- `src/scss/headline.scss`
+- `src/js/theme/headline.js`
+- `private/templates/title.twig`
 
-A single file can be passed as the source argument and in that case
-the script won't walk the filesystem looking for chopper files.
+Check for differences without overwriting existing files:
 
-``` bash
-chopper --script=src/js --style=src/scss --html=private/templates src/chopper/headline.chopper.html
+```bash
+chopper --warn --script-dir=src/js --style-dir=src/scss \
+  --html-dir=private/templates src/chopper
 ```
 
-### Command-line options
+Edit a generated file and sync the change back into its source block:
 
-``` text
+```bash
+chopper --warn --update --script-dir=src/js --style-dir=src/scss \
+  --html-dir=private/templates src/chopper
+```
+
+Prompt answers are `y` to accept an update, `n` to skip it, and `c` to stop
+prompting. Accepted updates are committed atomically. Updates accepted before a
+later skip or cancel remain applied.
+
+## Command reference
+
+```text
 chopper [OPTIONS] SOURCE
 ```
 
-`SOURCE` is a `.chopper.html` file or a directory that will be searched
-recursively.
+`SOURCE` is a chopper file or a directory searched recursively for
+`.chopper.html` files.
 
 | Option | Environment variable | Description |
 | --- | --- | --- |
@@ -104,62 +93,21 @@ recursively.
 | `-c`, `--style-dir DIR` | `CHOPPER_STYLE_DIR` | Destination for style files. |
 | `-m`, `--html-dir DIR` | `CHOPPER_HTML_DIR` | Destination for HTML files. |
 | `--comments STYLE` | `CHOPPER_COMMENTS` | Comment style: `server`, `client`, or `none`. |
-| `-w`, `--warn` | `CHOPPER_WARN` | Warn instead of overwriting existing files. |
-| `-o`, `--overwrite` | `CHOPPER_WARN` | Overwrite differing files on the initial run. |
+| `-w`, `--warn` / `-o`, `--overwrite` | `CHOPPER_WARN` | Warn instead of overwriting differing files. |
 | `--watch`, `--no-watch` | `CHOPPER_WATCH` | Re-chop files when they change. |
-| `--update` | | Interactively sync destination changes back to the source. Requires `--warn`. |
-| `--config` | | Print the discovered config file path and exit. |
-| `--completions` | | Write bash completions and exit. |
+| `--update` | | Interactively sync generated changes back. Requires `--warn`. |
 | `--debug` | | Print debug information. |
+| `--color MODE` | | Color mode: `auto`, `always`, or `never`. Default `auto`. |
+| `--config` | | Print the discovered configuration file path and exit. |
+| `--completions` | | Write the bash completion script and exit. |
 | `--version` | | Show the version and exit. |
 | `-h`, `--help` | | Show help and exit. |
 
-### Reverse Sync (--update)
+Additional variables are `CHOPPER_SOURCE_DIR`,
+`CHOPPER_COMMENT_STYLE_OVERRIDE`, `CHOPPER_FILE_PATTERN`, and
+`CHOPPER_INDENT`.
 
-Chopper supports reverse sync functionality, allowing you to update the source
-`*.chopper.html` files when destination files are modified. This is useful when
-you edit the generated CSS, JS, or HTML files and want to sync those changes
-back to the source.
-
-``` bash
-# Check for differences without overwriting (warn mode)
-chopper --warn src/chopper -s src/js -c src/css -m src/views
-
-# Interactively update chopper files with destination changes
-chopper --warn --update src/chopper -s src/js -c src/css -m src/views
-```
-
-When using `--update`, you'll be prompted for each changed file:
-- `y` - Update the chopper file with the destination changes
-- `n` - Skip this file; differences remain
-- `c` - Stop prompting and leave remaining files untouched
-
-Each accepted update is committed atomically. Updates accepted before a later
-skip or cancel remain applied; the skipped or cancelled file is unchanged.
-
-**Note:** `--update` requires the `--warn` flag and cannot be used with `--watch`.
-
-### File handling and safety
-
-- Chopper reads and writes UTF-8 text. Generated destination files use LF line
-  endings. Reverse sync preserves the source file's existing line-ending style.
-- Destination and source files are replaced atomically. A failed replacement
-  leaves the original file intact and removes its temporary file.
-- A source file is checked before any destination is written. Unsupported,
-  malformed, duplicate, or unsafe blocks reject the whole source file.
-- Output directories must be configured explicitly and must already exist.
-  Relative output paths cannot escape their configured directory. Absolute
-  paths, parent-directory escapes, and symbolic links in output paths are
-  rejected.
-- Supported block tags are `style`, `script`, `chop`, and `chopper`. Nested
-  chopper blocks, mismatched closing tags, unclosed blocks, duplicate
-  `chopper:file` attributes, and two blocks targeting the same destination are
-  rejected rather than guessed at.
-- These checks protect against unsafe paths in template content. They are not a
-  sandbox against another process changing the filesystem during an operation.
-- Operations are atomic per file, not across a whole multi-file run. If an I/O
-  error occurs partway through a run, earlier files may already be updated;
-  Chopper reports the failure instead of claiming the whole run succeeded.
+Use `chopper --help`, `chopper -h`, or `man chopper` for the complete reference.
 
 ### Exit statuses
 
@@ -169,13 +117,36 @@ skip or cancel remain applied; the skipped or cancelled file is unchanged.
 | `1` | Differences remain because of warn mode or skipped updates. |
 | `2` | One or more files could not be processed because of an error. |
 
-### .env configuration
+### File handling
 
-Instead of passing the arguments to the command line, they can be set
-in a `.env` file.
+- Input and output are UTF-8 text. Generated destination files use LF line
+  endings. Reverse sync preserves the source file's line-ending style.
+- Destination and source files are replaced atomically. A failed replacement
+  leaves the original file intact.
+- A source file is checked before any destination is written. Unsupported or
+  malformed blocks, duplicate destinations, and unsafe paths reject that source
+  file.
+- Output directories must be configured explicitly and must already exist.
+  Parent-directory escapes and symbolic links in output paths are rejected.
+- Operations are atomic per file, not across a whole multi-file run. An I/O
+  failure partway through a run is reported and earlier files may already be
+  updated.
 
-Example:
-``` dotenv
+## Configuration
+
+Configuration uses `.env`-style files. Chopper searches upward from the
+current directory and uses the first file found in this order:
+
+1. `.chopper`
+2. `chopper.conf`
+3. `.env.chopper`
+4. `.env`
+
+The search stops after five directories. Only variables whose names start with
+`CHOPPER_` are loaded, and variables already present in the process environment
+take precedence.
+
+```dotenv
 CHOPPER_SOURCE_DIR=src/chopper
 CHOPPER_SCRIPT_DIR=src/js
 CHOPPER_STYLE_DIR=src/css
@@ -186,159 +157,101 @@ CHOPPER_WATCH=true
 CHOPPER_INDENT="  "
 ```
 
-Chopper searches upward from the current directory for configuration files in
-this order: `.chopper`, `chopper.conf`, `.env.chopper`, `.env`. The search stops
-after five directories. Only variables whose names start with `CHOPPER_` are
-loaded, and variables already set in the process environment take precedence.
-Other entries in the file are ignored.
+Configuration is trusted input because it selects source and output
+directories. Do not rely on automatic configuration discovery in a repository
+whose configuration you do not trust.
 
-Discovered configuration is trusted input because it selects source and output
-directories. Do not run Chopper with automatic configuration discovery in a
-repository whose configuration you do not trust.
+Print the path that would be used:
 
-To print the path of the configuration file Chopper would use:
-
-``` bash
+```bash
 chopper --config
 ```
 
-If no configuration file is found, the command prints an error and exits
-with status 1.
+A missing configuration file is an error for `--config`; other commands use
+built-in defaults and environment variables when no file is present.
 
-### Watch mode
+## Bash completions
 
-Watch mode processes created, modified, closed, and moved source files,
-including editors that save by writing a temporary file and renaming it.
-Events are debounced per file. Paths inside configured output directories are
-ignored so generated files do not trigger another run. A failure processing
-one file is reported and does not stop the observer. Output directories should
-not contain source chopper files.
+Generate and install the completion script:
 
-### Shell completions
-
-Chopper can install a static bash completion script:
-
-``` bash
+```bash
 chopper --completions
 ```
 
-The script is written to
-`$XDG_DATA_HOME/bash-completion/completions/chopper`, or
-`~/.local/share/bash-completion/completions/chopper` when
-`XDG_DATA_HOME` is not set.  The command prints the path and the
-`source` command needed to enable completions in the current terminal.
+The command prints only the absolute script path on stdout. Source instructions
+and warnings go to stderr. The destination is resolved in this order:
 
-Completions require bash 4.4 or newer and bash-completion 2.x.  Chopper
-warns when the `bash` on `PATH` is older than 4.4.  On macOS,
-`/bin/bash` is version 3.2 and the default shell is zsh, so install a
-newer bash (for example with Homebrew) and note that zsh is not
-supported.  The unsuffixed `chopper` filename works with
-bash-completion, though versions 2.18 and newer prefer `chopper.bash`.
+1. First non-empty entry in `BASH_COMPLETION_USER_DIR`.
+2. `XDG_DATA_HOME`.
+3. `~/.local/share`.
 
-### Dev integration
+Chopper appends `bash-completion/completions/chopper.bash`. The file is
+generated statically; it does not run Python during completion. Rerun
+`chopper --completions` after changing options.
 
-1. Install chopper globally
-2. Edit `package.json` scripts section
-
-
-### DDev integration
-
-To integrate this into a ddev environment and have it automatically
-work for any user that runs the ddev environment the chopper wheel
-needs to be available to `.ddev/config.yaml`.
-
-1. Place the `chopper-X.X.X-py3-none-any.whl` file somewhere in your project.
-2. In `.ddev/config.yaml`, add `pipx` to `webimage_extra_packages`.
-3. Add an `exec:` to `hooks: post-start` in `config.yaml`
-4. `pipx install path/to/chopper-X.X.X-py3-none-any.whl`
-
-In `package.json` add the chopper line to the scripts section.  This
-will run the chopper watch script in parallel with npm's watch.
-
-``` json
-"scripts": {
-  "chopper": "bash path/to/chopper-watch.bash watch & npm run watch"
-}
+```bash
+source ~/.local/share/bash-completion/completions/chopper.bash
 ```
 
-`ddev npm run chopper`
+Completions require bash 4.4 or newer. Automatic loading requires
+bash-completion 2.18 or newer. On macOS, `/bin/bash` is version 3.2 and the
+default shell is zsh. Install a newer bash, for example with
+`brew install bash`; zsh is not supported.
 
+## Man page
 
-### Development
+`make install` builds the man page with Sphinx and installs it to
+`$XDG_DATA_HOME/man/man1/chopper.1`, falling back to
+`~/.local/share/man/man1/chopper.1`.
 
-``` bash
-# Show help
-uv run chopper -h
+```bash
+man chopper
+```
 
-# Run with warn mode (check without overwriting)
-uv run chopper public/chopper/ -s public/js/ -c public/css/ -m public/views/ --warn
+If the page is not found, add the man directory to `MANPATH`, for example:
 
-# use pudb for breakpoint()
-export PYTHONBREAKPOINT="pudb.set_trace"
-uv run chopper public/chopper/ -s public/js/ -c public/css/ -m public/views/
+```bash
+export MANPATH="$HOME/.local/share/man:$MANPATH"
+```
 
-# Install dependencies
+Build the page without installing it with `make man`.
+
+## Development
+
+```bash
+# Install all dependency groups
 make sync
 
-# Format, lint, type check, and test
+# Install the Gitleaks commit hook once per clone
+make hooks
+
 make fmt
 make lint
 make type
 make test
-
-# Run every check without changing files
 make check
-
-# Type checking
-uv run ty check
-
-# Code formatting
-uv run ruff format
-
-# Linting
-uv run ruff check
 ```
 
-### Testing
+- `make check` checks formatting and lint without modifying files, runs strict
+  type checking, runs tests with branch coverage, and builds the man page.
+- `make test` runs the full pytest suite with branch coverage.
+- Run one test with `uv run pytest tests/test_cli_base.py`.
+- `make hooks` sets `core.hooksPath` to `.githooks`. The hook blocks commits
+  containing secrets when Gitleaks 8.19 or newer is available.
+- `make secrets` scans the repository history with Gitleaks and must have the
+  `gitleaks` binary on `PATH`.
+- `git commit --no-verify` bypasses the local hook. CI runs `make secrets` as
+  the enforceable check.
+- `make build` writes the wheel and source distribution to `dist/`.
+- `make ci` installs locked dependencies and runs checks and secret scanning.
 
-``` bash
-# Run all tests
-uv run pytest
+## License
 
-# Run tests with verbose output
-uv run pytest -v
+Chopper is licensed under GPL-2.0-only. See [LICENSE](LICENSE).
 
-# Run specific test file
-uv run pytest tests/test_reverse_sync.py
+Copyright (C) 2023-2026 Sheldon McGrandle.
 
-# Run specific test class or method
-uv run pytest tests/test_reverse_sync.py::TestBasicUpdateFlow
-uv run pytest tests/test_reverse_sync.py::TestBasicUpdateFlow::test_basic_update_flow_css
+## Contributing and issues
 
-# Run tests with coverage
-uv run pytest --cov
-```
-
-The test suite includes tests for:
-- **Core functionality**: File parsing, content extraction, directory handling
-- **Reverse sync**: `--warn --update` interactive functionality
-- **File safety**: Atomic writes, path checks, symlinks, encoding, line endings
-- **Parsing**: Ambiguous markup, duplicate targets, inline blocks
-- **Watch mode**: Debounced events, atomic-save renames, ignored outputs
-- **Configuration**: `CHOPPER_*` filtering and environment precedence
-- **CLI validation**: Exit statuses, flag combinations, argument validation
-- **Base CLI options**: Help, config discovery, and bash completion generation
-- **Edge cases**: Empty files, special characters, large files, unbalanced tags
-
-### Build
-
-To make available globally, install the package using `uv tool`.
-
-``` bash
-# install editable
-make install
-
-# install standalone
-uv build
-uv tool install dist/chopper-X.X.X-py3-none-any.whl
-```
+Report bugs and request features at
+<https://github.com/8cylinder/chopper/issues>.
