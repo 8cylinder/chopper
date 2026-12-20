@@ -27,7 +27,7 @@ def make_dirs(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     }
 
 
-def test_mismatched_closing_tag_rejects_file(tmp_path):
+def test_mismatched_closing_tag_rejects_file(tmp_path: Path) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "bad.chopper.html"
     source.write_text(
@@ -39,7 +39,7 @@ def test_mismatched_closing_tag_rejects_file(tmp_path):
     assert list((tmp_path / "views").iterdir()) == []
 
 
-def test_unclosed_block_rejects_file(tmp_path):
+def test_unclosed_block_rejects_file(tmp_path: Path) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "bad.chopper.html"
     source.write_text(
@@ -51,7 +51,7 @@ def test_unclosed_block_rejects_file(tmp_path):
     assert list((tmp_path / "views").iterdir()) == []
 
 
-def test_duplicate_file_attribute_rejects_file(tmp_path):
+def test_duplicate_file_attribute_rejects_file(tmp_path: Path) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "bad.chopper.html"
     source.write_text(
@@ -64,7 +64,9 @@ def test_duplicate_file_attribute_rejects_file(tmp_path):
     assert list((tmp_path / "views").iterdir()) == []
 
 
-def test_duplicate_destinations_reject_file_before_writing(tmp_path):
+def test_duplicate_destinations_reject_file_before_writing(
+    tmp_path: Path,
+) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "bad.chopper.html"
     source.write_text(
@@ -77,7 +79,7 @@ def test_duplicate_destinations_reject_file_before_writing(tmp_path):
     assert list((tmp_path / "css").iterdir()) == []
 
 
-def test_multiline_opening_tag_and_attributes(tmp_path):
+def test_multiline_opening_tag_and_attributes(tmp_path: Path) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "multiline.chopper.html"
     source.write_text(
@@ -91,7 +93,7 @@ def test_multiline_opening_tag_and_attributes(tmp_path):
     assert destination.read_text(encoding="utf-8") == ".x { color: green; }\n"
 
 
-def test_inline_block_and_reverse_sync_at_end_of_file(tmp_path):
+def test_inline_block_and_reverse_sync_at_end_of_file(tmp_path: Path) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "inline.chopper.html"
     source.write_text(
@@ -105,14 +107,18 @@ def test_inline_block_and_reverse_sync_at_end_of_file(tmp_path):
 
     destination.write_text(".x { color: red; }\n", encoding="utf-8")
     with patch("chopper.chopper.click.prompt", return_value="y"):
-        assert chop(str(source), types, CommentType.NONE, warn=True, update=True)
+        assert chop(
+            str(source), types, CommentType.NONE, warn=True, update=True
+        )
 
     assert source.read_text(encoding="utf-8") == (
         '<style chopper:file="style.css">\n  .x { color: red; }\n</style>'
     )
 
 
-def test_cli_skip_reports_differences_and_cancel_is_clean(tmp_path):
+def test_cli_skip_reports_differences_and_cancel_is_clean(
+    tmp_path: Path,
+) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "style.chopper.html"
     source.write_text(

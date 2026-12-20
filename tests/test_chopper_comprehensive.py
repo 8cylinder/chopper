@@ -33,7 +33,7 @@ from chopper.chopper import (
 class TestChopperBase:
     """Base class with common test scaffolding."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Create temporary directory structure for each test."""
         self.temp_dir = Path(tempfile.mkdtemp())
         self.chopper_dir = self.temp_dir / "chopper"
@@ -42,10 +42,15 @@ class TestChopperBase:
         self.html_dir = self.temp_dir / "views"
 
         # Create directories
-        for dir_path in [self.chopper_dir, self.css_dir, self.js_dir, self.html_dir]:
+        for dir_path in [
+            self.chopper_dir,
+            self.css_dir,
+            self.js_dir,
+            self.html_dir,
+        ]:
             dir_path.mkdir(parents=True)
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         """Clean up temporary directory after each test."""
         if self.temp_dir.exists():
             shutil.rmtree(self.temp_dir)
@@ -77,7 +82,7 @@ class TestChopperBase:
 class TestBasicChopping(TestChopperBase):
     """Test basic chopper functionality for all section types."""
 
-    def test_style_section_basic(self):
+    def test_style_section_basic(self) -> None:
         """Test basic CSS style section chopping."""
         content = """<style chopper:file="main.css">
 body {
@@ -102,7 +107,7 @@ h1 {
         assert "margin: 0;" in css_content
         assert "color: blue;" in css_content
 
-    def test_script_section_basic(self):
+    def test_script_section_basic(self) -> None:
         """Test basic JavaScript script section chopping."""
         content = """<script chopper:file="app.js">
 function greet(name) {
@@ -127,7 +132,7 @@ document.addEventListener("DOMContentLoaded", function() {
         assert "console.log" in js_content
         assert "DOMContentLoaded" in js_content
 
-    def test_chop_section_basic(self):
+    def test_chop_section_basic(self) -> None:
         """Test basic HTML chop section chopping."""
         content = """<chop chopper:file="header.html">
 <header class="main-header">
@@ -152,7 +157,7 @@ document.addEventListener("DOMContentLoaded", function() {
         assert "<h1>Welcome to My Site</h1>" in html_content
         assert "<nav>" in html_content
 
-    def test_multiple_sections_same_file(self):
+    def test_multiple_sections_same_file(self) -> None:
         """Test chopper file with multiple sections of different types."""
         content = """<style chopper:file="components/card.css">
 .card {
@@ -201,7 +206,7 @@ class Card {
         assert "class Card {" in js_file.read_text()
         assert "Card Title" in html_file.read_text()
 
-    def test_nested_directories(self):
+    def test_nested_directories(self) -> None:
         """Test creating files in nested directories."""
         content = """<style chopper:file="deep/nested/path/styles.css">
 .nested { color: red; }
@@ -229,7 +234,7 @@ export function helper() { return true; }
 class TestMalformedTags(TestChopperBase):
     """Test handling of malformed and broken tags."""
 
-    def test_missing_chopper_file_attribute(self):
+    def test_missing_chopper_file_attribute(self) -> None:
         """Test sections without chopper:file attribute."""
         content = """<style>
 .no-file { color: blue; }
@@ -249,7 +254,7 @@ class TestMalformedTags(TestChopperBase):
         assert css_file.exists(), "File with chopper:file should be created"
         assert ".with-file { color: red; }" in css_file.read_text()
 
-    def test_empty_chopper_file_attribute(self):
+    def test_empty_chopper_file_attribute(self) -> None:
         """Test sections with empty chopper:file attribute."""
         content = """<style chopper:file="">
 .empty-path { color: green; }
@@ -261,7 +266,7 @@ class TestMalformedTags(TestChopperBase):
         # Should succeed but not create any files
         assert success, "Should succeed but skip empty paths"
 
-    def test_unclosed_tags(self):
+    def test_unclosed_tags(self) -> None:
         """Test handling of unclosed tags."""
         content = """<style chopper:file="unclosed.css">
 .unclosed { color: blue; }
@@ -279,7 +284,7 @@ console.log("This should work");
         assert not (self.js_dir / "good.js").exists()
         assert not (self.css_dir / "unclosed.css").exists()
 
-    def test_nested_same_tags(self):
+    def test_nested_same_tags(self) -> None:
         """Test nested tags of the same type."""
         content = """<style chopper:file="outer.css">
 .outer { color: red; }
@@ -299,7 +304,7 @@ console.log("This should work");
 class TestSecurityValidation(TestChopperBase):
     """Test security validation for path traversal attacks."""
 
-    def test_path_traversal_attempts(self):
+    def test_path_traversal_attempts(self) -> None:
         """Test various path traversal attack attempts."""
         dangerous_paths = [
             "../../../etc/passwd",
@@ -314,11 +319,15 @@ class TestSecurityValidation(TestChopperBase):
 .malicious {{ color: red; }}
 </style>'''
 
-            chopper_file = self.create_chopper_file("malicious.chopper.html", content)
+            chopper_file = self.create_chopper_file(
+                "malicious.chopper.html", content
+            )
             success = self.run_chopper(chopper_file)
 
             # Should fail due to security validation
-            assert not success, f"Should reject dangerous path: {dangerous_path}"
+            assert not success, (
+                f"Should reject dangerous path: {dangerous_path}"
+            )
 
             # More importantly, no files should be created outside the allowed directories
             # Check that no files were created in dangerous locations
@@ -331,7 +340,9 @@ class TestSecurityValidation(TestChopperBase):
                 potential_files = [
                     self.temp_dir / dangerous_path,
                     self.css_dir / dangerous_path,
-                    Path(dangerous_path),  # In case it tried to create in current dir
+                    Path(
+                        dangerous_path
+                    ),  # In case it tried to create in current dir
                 ]
                 for potential_file in potential_files:
                     # Resolve the path to handle .. components
@@ -350,7 +361,7 @@ class TestSecurityValidation(TestChopperBase):
                         # Path resolution failed, skip this check
                         pass
 
-    def test_valid_paths_with_subdirectories(self):
+    def test_valid_paths_with_subdirectories(self) -> None:
         """Test that valid paths with subdirectories work."""
         valid_paths = [
             "styles/main.css",
@@ -375,7 +386,7 @@ class TestSecurityValidation(TestChopperBase):
 class TestCliModes(TestChopperBase):
     """Test different CLI modes: --warn, --overwrite, --update."""
 
-    def test_overwrite_mode_default(self):
+    def test_overwrite_mode_default(self) -> None:
         """Test default overwrite behavior."""
         content = """<style chopper:file="test.css">
 .original { color: blue; }
@@ -403,7 +414,7 @@ class TestCliModes(TestChopperBase):
         assert ".original { color: blue; }" in css_content
         assert ".modified { color: red; }" not in css_content
 
-    def test_warn_mode_shows_differences(self):
+    def test_warn_mode_shows_differences(self) -> None:
         """Test --warn mode behavior when files differ."""
         content = """<style chopper:file="test.css">
 .original { color: blue; }
@@ -428,7 +439,7 @@ class TestCliModes(TestChopperBase):
         assert ".modified { color: red; }" in css_content
         assert ".original { color: blue; }" not in css_content
 
-    def test_update_mode_interactive(self):
+    def test_update_mode_interactive(self) -> None:
         """Test --update mode with interactive prompts."""
         content = """<style chopper:file="test.css">
 .original { color: blue; }
@@ -455,7 +466,7 @@ class TestCliModes(TestChopperBase):
         assert ".updated { color: green;" in chopper_content
         assert "font-size: 16px;" in chopper_content
 
-    def test_update_mode_user_declines(self):
+    def test_update_mode_user_declines(self) -> None:
         """Test --update mode when user declines update."""
         content = """<style chopper:file="test.css">
 .original { color: blue; }
@@ -483,7 +494,7 @@ class TestCliModes(TestChopperBase):
         chopper_content = chopper_file.read_text()
         assert chopper_content == original_chopper_content
 
-    def test_update_mode_user_cancels(self):
+    def test_update_mode_user_cancels(self) -> None:
         """Test --update mode when user cancels operation."""
         content = """<style chopper:file="test1.css">
 .first { color: blue; }
@@ -507,7 +518,9 @@ class TestCliModes(TestChopperBase):
         css_file2.write_text(".modified-second { color: yellow; }")
 
         # Mock user canceling on first prompt
-        from chopper.chopper import OperationCancelled as CurrentOperationCancelled
+        from chopper.chopper import (
+            OperationCancelled as CurrentOperationCancelled,
+        )
 
         with (
             patch("chopper.chopper.click.prompt", return_value="c"),
@@ -524,7 +537,7 @@ class TestCliModes(TestChopperBase):
 class TestReverseSync(TestChopperBase):
     """Test reverse sync functionality in detail."""
 
-    def test_reverse_sync_preserves_html_structure(self):
+    def test_reverse_sync_preserves_html_structure(self) -> None:
         """Test that reverse sync preserves HTML structure and attributes."""
         content = """<!DOCTYPE html>
 <html>
@@ -581,7 +594,7 @@ class TestReverseSync(TestChopperBase):
         assert "background: lightblue;" in updated_content
         assert "border-radius: 8px;" in updated_content
 
-    def test_reverse_sync_multiple_sections_selective(self):
+    def test_reverse_sync_multiple_sections_selective(self) -> None:
         """Test reverse sync with multiple sections, updating only some."""
         content = """<style chopper:file="styles.css">
 .class1 { color: blue; }
@@ -630,7 +643,7 @@ function func2() { return 2; }
 class TestChopperIndentation(TestChopperBase):
     """Test CHOPPER_INDENT functionality."""
 
-    def test_default_indentation(self):
+    def test_default_indentation(self) -> None:
         """Test default two-space indentation."""
         content = """<style chopper:file="test.css">
 .test { color: blue; }
@@ -674,7 +687,7 @@ font-size: 16px;
                     f"Line should start with two spaces: '{line}'"
                 )
 
-    def test_custom_indentation(self):
+    def test_custom_indentation(self) -> None:
         """Test custom indentation with environment variable."""
         content = """<style chopper:file="test.css">
 .test { color: blue; }
@@ -725,7 +738,7 @@ padding: 10px;
 class TestContentFormatting(TestChopperBase):
     """Test content extraction, formatting, and whitespace preservation."""
 
-    def test_whitespace_preservation(self):
+    def test_whitespace_preservation(self) -> None:
         """Test that whitespace and indentation in content is preserved."""
         content = """<style chopper:file="formatted.css">
     .header {
@@ -739,7 +752,9 @@ class TestContentFormatting(TestChopperBase):
     }
 </style>"""
 
-        chopper_file = self.create_chopper_file("whitespace.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "whitespace.chopper.html", content
+        )
         success = self.run_chopper(chopper_file)
         assert success, "Should preserve whitespace formatting"
 
@@ -768,7 +783,7 @@ class TestContentFormatting(TestChopperBase):
             "Should maintain logical order"
         )
 
-    def test_content_extraction_precision(self):
+    def test_content_extraction_precision(self) -> None:
         """Test that only content between tags is extracted, not the tags themselves."""
         content = """<style chopper:file="precise.css" data-test="attr">
 body { margin: 0; }
@@ -782,7 +797,9 @@ console.log("test");
 <div>Content</div>
 </chop>"""
 
-        chopper_file = self.create_chopper_file("precision.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "precision.chopper.html", content
+        )
         success = self.run_chopper(chopper_file)
         assert success
 
@@ -807,7 +824,7 @@ console.log("test");
             f"HTML should only contain content, got: '{html_content}'"
         )
 
-    def test_multiple_sections_same_type(self):
+    def test_multiple_sections_same_type(self) -> None:
         """Test multiple sections of the same type in one chopper file."""
         content = """<style chopper:file="header.css">
 .header { color: blue; }
@@ -823,7 +840,9 @@ console.log("test");
 .sidebar { color: green; }
 </style>"""
 
-        chopper_file = self.create_chopper_file("multiple.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "multiple.chopper.html", content
+        )
         success = self.run_chopper(chopper_file)
         assert success, "Should handle multiple sections of same type"
 
@@ -834,9 +853,11 @@ console.log("test");
 
         assert header_file.exists() and "color: blue" in header_file.read_text()
         assert footer_file.exists() and "color: red" in footer_file.read_text()
-        assert sidebar_file.exists() and "color: green" in sidebar_file.read_text()
+        assert (
+            sidebar_file.exists() and "color: green" in sidebar_file.read_text()
+        )
 
-    def test_mixed_content_with_regular_html(self):
+    def test_mixed_content_with_regular_html(self) -> None:
         """Test chopper sections mixed with regular HTML content."""
         content = """<!DOCTYPE html>
 <html>
@@ -896,7 +917,7 @@ console.log("test");
         assert "Regular HTML Content" in original_content
         assert "regular script" in original_content
 
-    def test_empty_and_whitespace_sections(self):
+    def test_empty_and_whitespace_sections(self) -> None:
         """Test handling of empty sections and sections with only whitespace."""
         content = """<style chopper:file="empty.css"></style>
 
@@ -937,7 +958,7 @@ console.log("test");
 class TestFileExtensionHandling(TestChopperBase):
     """Test file extension mapping and handling."""
 
-    def test_various_file_extensions(self):
+    def test_various_file_extensions(self) -> None:
         """Test that various file extensions are handled correctly."""
         content = """<style chopper:file="styles.css">
 .css-test { color: blue; }
@@ -975,7 +996,9 @@ console.log("mjs");
 <div>@if($condition)</div>
 </chop>"""
 
-        chopper_file = self.create_chopper_file("extensions.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "extensions.chopper.html", content
+        )
         success = self.run_chopper(chopper_file)
         assert success, "Should handle various file extensions"
 
@@ -995,7 +1018,7 @@ console.log("mjs");
         assert 'console.log("ts")' in (self.js_dir / "script.ts").read_text()
         assert "{{ variable }}" in (self.html_dir / "template.twig").read_text()
 
-    def test_no_extension_files(self):
+    def test_no_extension_files(self) -> None:
         """Test files without extensions."""
         content = """<style chopper:file="Makefile">
 # Makefile content
@@ -1028,7 +1051,7 @@ This is a readme file.
 class TestDirectoryAndFileHandling(TestChopperBase):
     """Test directory creation and file handling edge cases."""
 
-    def test_deeply_nested_directory_creation(self):
+    def test_deeply_nested_directory_creation(self) -> None:
         """Test creation of deeply nested directories."""
         content = """<style chopper:file="very/deeply/nested/path/with/many/levels/deep.css">
 .deep { color: blue; }
@@ -1052,13 +1075,15 @@ class TestDirectoryAndFileHandling(TestChopperBase):
         assert deep_file.exists(), "Should create deeply nested file"
         assert ".deep" in deep_file.read_text()
 
-    def test_file_overwriting_behavior(self):
+    def test_file_overwriting_behavior(self) -> None:
         """Test detailed file overwriting behavior."""
         content = """<style chopper:file="overwrite.css">
 .original { color: red; }
 </style>"""
 
-        chopper_file = self.create_chopper_file("overwrite.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "overwrite.chopper.html", content
+        )
 
         # First run - file doesn't exist
         success = self.run_chopper(chopper_file)
@@ -1091,7 +1116,7 @@ class TestDirectoryAndFileHandling(TestChopperBase):
         assert "manually-modified-again" in css_content
         assert "original" not in css_content
 
-    def test_special_characters_in_filenames(self):
+    def test_special_characters_in_filenames(self) -> None:
         """Test handling of special characters in file names."""
         # Test some safe special characters
         content = """<style chopper:file="file-with-dashes.css">
@@ -1123,7 +1148,7 @@ console.log("dots");
 class TestCommentTypes(TestChopperBase):
     """Test different comment types functionality."""
 
-    def test_client_comments(self):
+    def test_client_comments(self) -> None:
         """Test client-side comments in generated files."""
         content = """<style chopper:file="test.css">
 .test { color: blue; }
@@ -1133,12 +1158,18 @@ class TestCommentTypes(TestChopperBase):
 console.log("test");
 </script>"""
 
-        chopper_file = self.create_chopper_file("comments.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "comments.chopper.html", content
+        )
         types = self.get_types_dict()
 
         # Run with client comments
         success = chop(
-            str(chopper_file), types, CommentType.CLIENT, warn=False, update=False
+            str(chopper_file),
+            types,
+            CommentType.CLIENT,
+            warn=False,
+            update=False,
         )
 
         assert success, "Should succeed with client comments"
@@ -1147,15 +1178,19 @@ console.log("test");
         css_file = self.css_dir / "test.css"
         css_content = css_file.read_text()
         assert "/* " in css_content, "CSS should have comment"
-        assert str(chopper_file) in css_content, "Comment should include source file"
+        assert str(chopper_file) in css_content, (
+            "Comment should include source file"
+        )
 
         # Check JS file has comments
         js_file = self.js_dir / "test.js"
         js_content = js_file.read_text()
         assert "// " in js_content, "JS should have comment"
-        assert str(chopper_file) in js_content, "Comment should include source file"
+        assert str(chopper_file) in js_content, (
+            "Comment should include source file"
+        )
 
-    def test_server_comments(self):
+    def test_server_comments(self) -> None:
         """Test server-side comment type behavior."""
         content = """<style chopper:file="server.css">
 .server-test { color: blue; }
@@ -1174,7 +1209,11 @@ console.log("server test");
 
         # Run with server comments
         success = chop(
-            str(chopper_file), types, CommentType.SERVER, warn=False, update=False
+            str(chopper_file),
+            types,
+            CommentType.SERVER,
+            warn=False,
+            update=False,
         )
 
         assert success, "Should succeed with server comment type"
@@ -1184,15 +1223,23 @@ console.log("server test");
         css_content = css_file.read_text()
 
         # CSS uses /* */ for both client and server
-        assert ".server-test" in css_content, "Should contain actual CSS content"
-        assert "/* " in css_content, "SERVER comment type should add CSS comments"
-        assert str(chopper_file) in css_content, "Comment should include source path"
+        assert ".server-test" in css_content, (
+            "Should contain actual CSS content"
+        )
+        assert "/* " in css_content, (
+            "SERVER comment type should add CSS comments"
+        )
+        assert str(chopper_file) in css_content, (
+            "Comment should include source path"
+        )
 
         js_file = self.js_dir / "server.js"
         js_content = js_file.read_text()
         assert "console.log" in js_content, "Should contain actual JS content"
         assert "// " in js_content, "SERVER comment type should add JS comments"
-        assert str(chopper_file) in js_content, "Comment should include source path"
+        assert str(chopper_file) in js_content, (
+            "Comment should include source path"
+        )
 
         # HTML template files should use server-side comment syntax
         html_file = self.html_dir / "server.twig"
@@ -1203,9 +1250,11 @@ console.log("server test");
         assert "{# " in html_content, (
             "Twig files should use {# #} comments for server mode"
         )
-        assert str(chopper_file) in html_content, "Comment should include source path"
+        assert str(chopper_file) in html_content, (
+            "Comment should include source path"
+        )
 
-    def test_no_comments(self):
+    def test_no_comments(self) -> None:
         """Test files generated without comments."""
         content = """<style chopper:file="no_comments.css">
 .no-comments { color: blue; }
@@ -1215,7 +1264,9 @@ console.log("server test");
 console.log("no comments");
 </script>"""
 
-        chopper_file = self.create_chopper_file("no_comments.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "no_comments.chopper.html", content
+        )
         types = self.get_types_dict()
 
         # Run with no comments (default)
@@ -1230,8 +1281,12 @@ console.log("no comments");
         js_content = (self.js_dir / "no_comments.js").read_text()
 
         # Content should not contain comment markers
-        assert not css_content.startswith("/*"), "CSS should not start with comment"
-        assert not js_content.startswith("//"), "JS should not start with comment"
+        assert not css_content.startswith("/*"), (
+            "CSS should not start with comment"
+        )
+        assert not js_content.startswith("//"), (
+            "JS should not start with comment"
+        )
         assert ".no-comments" in css_content, "Should contain actual content"
         assert "console.log" in js_content, "Should contain actual content"
 
@@ -1240,13 +1295,13 @@ class TestErrorHandling(TestChopperBase):
     """Test error handling and edge cases."""
 
     @override
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Store original working directory and call parent setup."""
         super().setup_method()
         self._original_cwd = os.getcwd()
 
     @override
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         """Extended cleanup to ensure test isolation."""
         # Ensure we're back in the original working directory
         if hasattr(self, "_original_cwd"):
@@ -1267,19 +1322,10 @@ class TestErrorHandling(TestChopperBase):
             if var in os.environ:
                 del os.environ[var]
 
-        # Force reload of the chopper module to clear any cached .env data
-        import importlib
-        import sys
-
-        if "chopper.chopper" in sys.modules:
-            importlib.reload(sys.modules["chopper.chopper"])
-        if "chopper.cli" in sys.modules:
-            importlib.reload(sys.modules["chopper.cli"])
-
         # Call parent teardown last
         super().teardown_method()
 
-    def test_chopper_file_not_found(self):
+    def test_chopper_file_not_found(self) -> None:
         """Test handling of non-existent chopper files."""
         from chopper.chopper import CommentType, chop
 
@@ -1288,7 +1334,7 @@ class TestErrorHandling(TestChopperBase):
 
         assert not chop(non_existent_file, types, CommentType.NONE)
 
-    def test_invalid_chopper_file_content(self):
+    def test_invalid_chopper_file_content(self) -> None:
         """Test handling of files that aren't valid chopper files."""
         # Test binary file - create file directly with binary content
         binary_file = self.chopper_dir / "binary.chopper.html"
@@ -1315,7 +1361,7 @@ console.log("unclosed style above");
         assert not (self.css_dir / "malformed.css").exists()
         assert not (self.js_dir / "malformed.js").exists()
 
-    def test_readonly_destination_directory(self):
+    def test_readonly_destination_directory(self) -> None:
         """Test handling when destination directory is read-only."""
         import stat
 
@@ -1327,11 +1373,15 @@ console.log("unclosed style above");
 .readonly { color: blue; }
 </style>"""
 
-        chopper_file = self.create_chopper_file("readonly.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "readonly.chopper.html", content
+        )
 
         # Make CSS directory read-only
         original_mode = self.css_dir.stat().st_mode
-        self.css_dir.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)  # Read-only
+        self.css_dir.chmod(
+            stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+        )  # Read-only
 
         try:
             # Should handle PermissionError gracefully and return False
@@ -1348,7 +1398,7 @@ console.log("unclosed style above");
                 "File should not be created in read-only directory"
             )
 
-    def test_very_large_content(self):
+    def test_very_large_content(self) -> None:
         """Test handling of large content sections."""
         # Generate large CSS content
         large_css_rules = []
@@ -1372,9 +1422,11 @@ console.log("unclosed style above");
         assert css_file.exists()
         css_content = css_file.read_text()
         assert "class-999" in css_content, "Should contain large content"
-        assert css_content.count(".class-") == 1000, "Should contain all CSS rules"
+        assert css_content.count(".class-") == 1000, (
+            "Should contain all CSS rules"
+        )
 
-    def test_unicode_and_special_characters(self):
+    def test_unicode_and_special_characters(self) -> None:
         """Test handling of Unicode and special characters in content."""
         content = """<style chopper:file="unicode.css">
 /* Unicode test: 你好世界 */
@@ -1423,13 +1475,13 @@ class TestEnvironmentConfiguration(TestChopperBase):
     """Test .env file functionality and environment variable handling."""
 
     @override
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Store original working directory and call parent setup."""
         super().setup_method()
         self._original_cwd = os.getcwd()
 
     @override
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         """Extended cleanup to remove environment variables and restore working directory."""
         # Ensure we're back in the original working directory
         if hasattr(self, "_original_cwd"):
@@ -1450,15 +1502,6 @@ class TestEnvironmentConfiguration(TestChopperBase):
             if var in os.environ:
                 del os.environ[var]
 
-        # Force reload of the chopper module to clear any cached .env data
-        import importlib
-        import sys
-
-        if "chopper.chopper" in sys.modules:
-            importlib.reload(sys.modules["chopper.chopper"])
-        if "chopper.cli" in sys.modules:
-            importlib.reload(sys.modules["chopper.cli"])
-
         # Call parent teardown last
         super().teardown_method()
 
@@ -1468,7 +1511,7 @@ class TestEnvironmentConfiguration(TestChopperBase):
         env_file.write_text(content)
         return env_file
 
-    def test_no_config_file(self):
+    def test_no_config_file(self) -> None:
         """Test chopper works without any .env file."""
         content = """<style chopper:file="test.css">
 .test { color: blue; }
@@ -1488,7 +1531,7 @@ class TestEnvironmentConfiguration(TestChopperBase):
         finally:
             os.chdir(original_cwd)
 
-    def test_env_file_basic(self):
+    def test_env_file_basic(self) -> None:
         """Test basic .env file functionality."""
         env_content = f"""CHOPPER_SOURCE_DIR={self.chopper_dir}
 CHOPPER_SCRIPT_DIR={self.js_dir}
@@ -1527,7 +1570,7 @@ console.log("test");
         finally:
             os.chdir(original_cwd)
 
-    def test_config_file_search_order(self):
+    def test_config_file_search_order(self) -> None:
         """Test that environment variables work with different precedences."""
         content = """<style chopper:file="test.css">
 .test { color: blue; }
@@ -1560,7 +1603,7 @@ console.log("test");
                 "Should use environment variable for indentation"
             )
 
-    def test_partial_env_configuration(self):
+    def test_partial_env_configuration(self) -> None:
         """Test .env with only some variables set."""
         env_content = f"""CHOPPER_SCRIPT_DIR={self.js_dir}
 CHOPPER_INDENT=
@@ -1597,7 +1640,7 @@ console.log("test");
         finally:
             os.chdir(original_cwd)
 
-    def test_malformed_env_values(self):
+    def test_malformed_env_values(self) -> None:
         """Test handling of malformed .env values."""
         env_content = f"""CHOPPER_SCRIPT_DIR={self.js_dir}
 CHOPPER_STYLE_DIR={self.css_dir}
@@ -1629,7 +1672,7 @@ CHOPPER_INDENT="""
         finally:
             os.chdir(original_cwd)
 
-    def test_env_file_with_comments_and_empty_lines(self):
+    def test_env_file_with_comments_and_empty_lines(self) -> None:
         """Test .env file with comments and empty lines."""
         env_content = f"""# Chopper configuration
 # Source and destination directories
@@ -1667,7 +1710,7 @@ CHOPPER_INDENT=\t# Use tabs
         finally:
             os.chdir(original_cwd)
 
-    def test_different_config_file_extensions(self):
+    def test_different_config_file_extensions(self) -> None:
         """Test different supported config file extensions."""
         config_files = [".chopper", "chopper.conf", ".env.chopper", ".env"]
 
@@ -1694,12 +1737,14 @@ CHOPPER_COMMENTS=none"""
                 assert success, f"Should work with {filename} config file"
 
                 css_file = self.css_dir / "test.css"
-                assert css_file.exists(), f"Should create CSS file with {filename}"
+                assert css_file.exists(), (
+                    f"Should create CSS file with {filename}"
+                )
 
             finally:
                 os.chdir(original_cwd)
 
-    def test_find_file_upwards_functionality(self):
+    def test_find_file_upwards_functionality(self) -> None:
         """Test the find_file_upwards function used for config file discovery."""
         from chopper.chopper import find_file_upwards
 
@@ -1713,7 +1758,9 @@ CHOPPER_COMMENTS=none"""
 
         # Search from nested directory should find the config file
         found_config = find_file_upwards(nested_dir, [".env"])
-        assert found_config is not None, "Should find config file in parent directory"
+        assert found_config is not None, (
+            "Should find config file in parent directory"
+        )
         # Resolve both paths to handle symlinks (e.g., /var vs /private/var on macOS)
         assert found_config.resolve() == config_file.resolve(), (
             "Should find the correct config file"
@@ -1735,15 +1782,19 @@ CHOPPER_COMMENTS=none"""
         deep_nested.mkdir(parents=True)
 
         found_with_limit = find_file_upwards(deep_nested, [".env"], max_depth=3)
-        assert found_with_limit is None, "Should not find config beyond max depth"
+        assert found_with_limit is None, (
+            "Should not find config beyond max depth"
+        )
 
-        found_without_limit = find_file_upwards(deep_nested, [".env"], max_depth=10)
+        found_without_limit = find_file_upwards(
+            deep_nested, [".env"], max_depth=10
+        )
         assert found_without_limit is not None
         assert found_without_limit.resolve() == config_file.resolve(), (
             "Should find config within max depth"
         )
 
-    def test_env_indent_functionality(self):
+    def test_env_indent_functionality(self) -> None:
         """Test CHOPPER_INDENT environment variable functionality."""
         test_cases = [
             ("  ", "two_spaces"),  # Default
@@ -1801,13 +1852,14 @@ font-size: 16px;
                 if indented_lines:
                     # Check that at least one line has the expected indentation
                     has_correct_indent = any(
-                        line.startswith(expected_indent) for line in indented_lines
+                        line.startswith(expected_indent)
+                        for line in indented_lines
                     )
                     assert has_correct_indent, (
                         f"Should use correct indentation '{expected_indent!r}' for {test_name}"
                     )
 
-    def test_corrupted_env_file(self):
+    def test_corrupted_env_file(self) -> None:
         """Test handling of corrupted .env file."""
         # Create a binary file that's not valid text
         env_file = self.temp_dir / ".env"
@@ -1828,7 +1880,9 @@ font-size: 16px;
             assert success, "Should handle corrupted .env file gracefully"
 
             css_file = self.css_dir / "test.css"
-            assert css_file.exists(), "Should still create files despite corrupted .env"
+            assert css_file.exists(), (
+                "Should still create files despite corrupted .env"
+            )
 
         finally:
             os.chdir(original_cwd)
@@ -1837,15 +1891,19 @@ font-size: 16px;
 class TestParserInstanceIsolation(TestChopperBase):
     """Test ChopperParser instance isolation (class-level mutable defaults fix)."""
 
-    def test_parser_instance_isolation(self):
+    def test_parser_instance_isolation(self) -> None:
         """Test that multiple ChopperParser instances don't share state."""
         # Create first parser and parse content
         parser1 = ChopperParser()
-        parser1.feed('<style chopper:file="first.css">body { color: red; }</style>')
+        parser1.feed(
+            '<style chopper:file="first.css">body { color: red; }</style>'
+        )
 
         # Create second parser and parse different content
         parser2 = ChopperParser()
-        parser2.feed('<script chopper:file="second.js">console.log("test");</script>')
+        parser2.feed(
+            '<script chopper:file="second.js">console.log("test");</script>'
+        )
 
         # Verify they have independent state
         assert len(parser1.parsed_data) == 1
@@ -1857,18 +1915,22 @@ class TestParserInstanceIsolation(TestChopperBase):
         assert parser1.parsed_data[0].tag == "style"
         assert parser2.parsed_data[0].tag == "script"
 
-    def test_parser_sequential_reuse(self):
+    def test_parser_sequential_reuse(self) -> None:
         """Test that a single parser instance can be reused sequentially."""
         parser = ChopperParser()
 
         # First parse
-        parser.feed('<style chopper:file="first.css">body { color: red; }</style>')
+        parser.feed(
+            '<style chopper:file="first.css">body { color: red; }</style>'
+        )
         assert len(parser.parsed_data) == 1
         assert parser.parsed_data[0].path == "first.css"
 
         # Create new parser for second parse (parsers should not be reused in practice)
         parser2 = ChopperParser()
-        parser2.feed('<script chopper:file="second.js">console.log("test");</script>')
+        parser2.feed(
+            '<script chopper:file="second.js">console.log("test");</script>'
+        )
         assert len(parser2.parsed_data) == 1
         assert parser2.parsed_data[0].path == "second.js"
 
@@ -1880,7 +1942,7 @@ class TestParserInstanceIsolation(TestChopperBase):
 class TestBatchProcessingGracefulDegradation(TestChopperBase):
     """Test that batch processing continues when individual files fail."""
 
-    def test_batch_processing_with_permission_error(self):
+    def test_batch_processing_with_permission_error(self) -> None:
         """Test that batch processing continues on permission errors."""
         import stat
 
@@ -1928,7 +1990,7 @@ class TestBatchProcessingGracefulDegradation(TestChopperBase):
 class TestConstantsModule(TestChopperBase):
     """Test that constants module is properly accessible and functional."""
 
-    def test_constants_module_imports(self):
+    def test_constants_module_imports(self) -> None:
         """Test that constants module exports are accessible."""
         from chopper.constants import (
             CHOPPER_FILE_EXTENSION,
@@ -1958,7 +2020,7 @@ class TestConstantsModule(TestChopperBase):
         assert TREE_LAST == "└─ "
         assert TREE_PIPE == "┆ "
 
-    def test_comment_namedtuple_functionality(self):
+    def test_comment_namedtuple_functionality(self) -> None:
         """Test that Comment NamedTuple works correctly."""
         from chopper.constants import Comment
 
@@ -1972,7 +2034,7 @@ class TestConstantsModule(TestChopperBase):
         with pytest.raises(AttributeError):
             setattr(test_comment, attr, "<!--")
 
-    def test_backward_compatibility_aliases(self):
+    def test_backward_compatibility_aliases(self) -> None:
         """Test that backward compatibility aliases work."""
         from chopper.chopper import (
             CHOPPER_NAME,
@@ -1994,7 +2056,7 @@ class TestConstantsModule(TestChopperBase):
 class TestMalformedHTMLHandling(TestChopperBase):
     """Test graceful handling of malformed HTML with unbalanced tags."""
 
-    def test_unbalanced_closing_tags(self):
+    def test_unbalanced_closing_tags(self) -> None:
         """Test that parser handles extra closing tags gracefully."""
         content = """
         <style chopper:file="test.css">
@@ -2006,7 +2068,9 @@ class TestMalformedHTMLHandling(TestChopperBase):
         </script>
         """
 
-        chopper_file = self.create_chopper_file("unbalanced.chopper.html", content)
+        chopper_file = self.create_chopper_file(
+            "unbalanced.chopper.html", content
+        )
 
         # Should not crash with IndexError
         self.run_chopper(chopper_file)
@@ -2015,7 +2079,7 @@ class TestMalformedHTMLHandling(TestChopperBase):
         assert (self.css_dir / "test.css").exists()
         assert (self.js_dir / "test.js").exists()
 
-    def test_multiple_unbalanced_tags(self):
+    def test_multiple_unbalanced_tags(self) -> None:
         """Test handling of multiple unbalanced closing tags."""
         content = """
         <style chopper:file="test1.css">.test1 { color: red; }</style>
@@ -2037,7 +2101,7 @@ class TestMalformedHTMLHandling(TestChopperBase):
         assert (self.css_dir / "test1.css").exists()
         assert (self.js_dir / "test2.js").exists()
 
-    def test_deeply_nested_unbalanced_tags(self):
+    def test_deeply_nested_unbalanced_tags(self) -> None:
         """Test handling of deeply nested structures with unbalanced tags."""
         content = """
         <style chopper:file="outer.css">
@@ -2065,7 +2129,7 @@ class TestCommentRelativePaths(TestChopperBase):
     were modified during watch mode, but relative paths on initial run.
     """
 
-    def test_comments_use_relative_path_with_absolute_source(self):
+    def test_comments_use_relative_path_with_absolute_source(self) -> None:
         """Test that comments contain relative paths even when absolute paths
         are used.
 
@@ -2117,7 +2181,9 @@ class TestCommentRelativePaths(TestChopperBase):
             import re
 
             match = re.search(r"/\* (.+?) -> (.+?) \*/", css_content)
-            assert match, f"Should have comment in expected format. Got: {css_content}"
+            assert match, (
+                f"Should have comment in expected format. Got: {css_content}"
+            )
             source_in_comment = match.group(1)
             dest_in_comment = match.group(2)
 
@@ -2145,7 +2211,7 @@ class TestCommentRelativePaths(TestChopperBase):
         finally:
             os.chdir(original_cwd)
 
-    def test_comments_use_relative_path_with_relative_source(self):
+    def test_comments_use_relative_path_with_relative_source(self) -> None:
         """Test that comments contain relative paths when source is relative.
 
         This verifies normal operation (initial run) still works correctly.
@@ -2193,7 +2259,9 @@ console.log("hello");
             import re
 
             match = re.search(r"// (.+?) -> (.+)", js_content)
-            assert match, f"Should have comment in expected format. Got: {js_content}"
+            assert match, (
+                f"Should have comment in expected format. Got: {js_content}"
+            )
             source_in_comment = match.group(1)
             dest_in_comment = match.group(2).strip()
 
@@ -2219,7 +2287,7 @@ console.log("hello");
         finally:
             os.chdir(original_cwd)
 
-    def test_comments_relative_path_multiple_file_types(self):
+    def test_comments_relative_path_multiple_file_types(self) -> None:
         """Test relative paths in comments for all file types."""
         # Import locally to handle module reload by other tests
         import re
@@ -2308,7 +2376,7 @@ function init() {}
         finally:
             os.chdir(original_cwd)
 
-    def test_comments_path_outside_cwd_uses_original(self):
+    def test_comments_path_outside_cwd_uses_original(self) -> None:
         """Test that paths outside cwd fall back to original path.
 
         If the source file cannot be made relative to cwd (e.g., on a

@@ -20,7 +20,7 @@ from chopper.chopper import CommentType, chop
 class TestMultipleSectionUpdate:
     """Test that multiple section updates work correctly."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Set up test directories and files."""
         self.temp_dir = tempfile.mkdtemp()
         self.chopper_dir = Path(self.temp_dir) / "chopper"
@@ -68,7 +68,7 @@ class TestMultipleSectionUpdate:
         chopper_file.write_text(content)
         return chopper_file
 
-    def test_multiple_section_update_preserves_all_sections(self):
+    def test_multiple_section_update_preserves_all_sections(self) -> None:
         """Test that updating multiple sections doesn't corrupt the file."""
         chopper_file = self.create_chopper_file_with_three_sections()
 
@@ -177,7 +177,7 @@ class TestMultipleSectionUpdate:
         assert updated_content.count("<chop") == 1
         assert updated_content.count("</chop>") == 1
 
-    def test_sequential_updates_maintain_correct_line_positions(self):
+    def test_sequential_updates_maintain_correct_line_positions(self) -> None:
         """Test that line positions are recalculated after each update."""
         chopper_file = self.create_chopper_file_with_three_sections()
 
@@ -261,7 +261,9 @@ class TestMultipleSectionUpdate:
             else:
                 html_section_found = False
                 break
-        assert html_section_found, "HTML section should contain all added paragraphs"
+        assert html_section_found, (
+            "HTML section should contain all added paragraphs"
+        )
 
         # Most importantly: verify no content from one section leaked into another
         lines = updated_content.splitlines()
@@ -291,13 +293,19 @@ class TestMultipleSectionUpdate:
 
             # Verify content is in the right section
             if "/* Line" in line:
-                assert in_style, "CSS comment should only appear in style section"
+                assert in_style, (
+                    "CSS comment should only appear in style section"
+                )
             if "// Line" in line:
-                assert in_script, "JS comment should only appear in script section"
+                assert in_script, (
+                    "JS comment should only appear in script section"
+                )
             if "<p>Paragraph" in line:
-                assert in_chop, "HTML paragraph should only appear in chop section"
+                assert in_chop, (
+                    "HTML paragraph should only appear in chop section"
+                )
 
-    def test_update_with_empty_sections(self):
+    def test_update_with_empty_sections(self) -> None:
         """Test that updating works even when some sections are empty."""
         chopper_file = self.chopper_dir / "empty.chopper.html"
         content = """<style chopper:file="empty.css">
@@ -356,7 +364,7 @@ class TestMultipleSectionUpdate:
         assert ".new { color: blue; }" in updated_content
         assert "console.log('updated content');" in updated_content
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         """Clean up test directories."""
         import shutil
 

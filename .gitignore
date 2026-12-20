@@ -5,11 +5,12 @@ build/
 dist/
 wheels/
 *.egg-info
-.mypy_cache
 .ruff_cache/
+.ty_cache/
 .pytest_cache/
 .coverage
 htmlcov/
+docs/_build/
 
 # Virtual environments
 .venv

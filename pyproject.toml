@@ -1,13 +1,14 @@
 [project]
 name = "chopper"
-version = "1.1.5"
+version = "1.2.0"
 description = "Chop up files and put the parts in various places."
 readme = "README.md"
+license = "GPL-2.0-only"
+license-files = ["LICENSE"]
 authors = [
     { name = "Sheldon McGrandle", email = "developer@8cylinder.com" }
 ]
 classifiers = [
-    'License :: OSI Approved :: MIT License',
     'Operating System :: MacOS',
     'Operating System :: POSIX :: Linux',
     'Programming Language :: Python :: 3.11',
@@ -26,7 +27,7 @@ dependencies = [
 ]
 
 [project.scripts]
-chopper = "chopper:main"
+chopper = "chopper.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -35,24 +36,42 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     "ipython>=8.30.0",
+    "myst-parser>=5.2.1",
     "pudb>=2024.1.3",
     "pytest>=7.0.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.9.4",
+    "sphinx>=9",
+    "sphinx-click>=6",
     "ty>=1.5.0",
 ]
 
 [project.urls]
 Homepage = "https://github.com/8cylinder/chopper"
+Repository = "https://github.com/8cylinder/chopper"
 Issues = "https://github.com/8cylinder/chopper/issues"
 
+[tool.ruff]
+line-length = 80
+target-version = "py311"
+
+[tool.ruff.lint]
+extend-select = ["ANN", "PGH003", "PYI"]
+
 [tool.ty.rules]
-all = "error"
+dynamic-function-decorator-return = "error"
+missing-type-argument = "error"
+possibly-unresolved-reference = "warn"
+unsound-return = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config --cov=chopper --cov-branch --cov-report=term-missing"
 
 [tool.coverage.run]
 branch = true
 source = ["chopper"]
 
 [tool.coverage.report]
-fail_under = 80
+fail_under = 90
 show_missing = true

@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 # Add src to path so we can import chopper modules
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
@@ -26,7 +28,7 @@ def make_dirs(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     return chopper_dir, types
 
 
-def test_invalid_block_prevents_all_destination_writes(tmp_path):
+def test_invalid_block_prevents_all_destination_writes(tmp_path: Path) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "mixed.chopper.html"
     source.write_text(
@@ -40,7 +42,9 @@ def test_invalid_block_prevents_all_destination_writes(tmp_path):
     assert not (tmp_path / "escape.css").exists()
 
 
-def test_warn_mode_does_not_create_missing_destination_directories(tmp_path):
+def test_warn_mode_does_not_create_missing_destination_directories(
+    tmp_path: Path,
+) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "nested.chopper.html"
     source.write_text(
@@ -52,7 +56,9 @@ def test_warn_mode_does_not_create_missing_destination_directories(tmp_path):
     assert not (tmp_path / "css" / "nested").exists()
 
 
-def test_failed_replace_leaves_existing_destination_and_no_temp_file(tmp_path):
+def test_failed_replace_leaves_existing_destination_and_no_temp_file(
+    tmp_path: Path,
+) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "style.chopper.html"
     source.write_text(
@@ -65,11 +71,16 @@ def test_failed_replace_leaves_existing_destination_and_no_temp_file(tmp_path):
     with patch("chopper.chopper.os.replace", side_effect=OSError("disk full")):
         assert not chop(str(source), types, CommentType.NONE, warn=False)
 
-    assert destination.read_text(encoding="utf-8") == ".original { color: blue; }\n"
+    assert (
+        destination.read_text(encoding="utf-8")
+        == ".original { color: blue; }\n"
+    )
     assert list(destination.parent.iterdir()) == [destination]
 
 
-def test_invalid_utf8_source_is_rejected_without_writing_destination(tmp_path):
+def test_invalid_utf8_source_is_rejected_without_writing_destination(
+    tmp_path: Path,
+) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "invalid.chopper.html"
     source.write_bytes(b"\xff\xfe\x00")
@@ -79,9 +90,9 @@ def test_invalid_utf8_source_is_rejected_without_writing_destination(tmp_path):
 
 
 def test_config_loads_only_chopper_values_without_overriding_environment(
-    tmp_path,
-    monkeypatch,
-):
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     config = tmp_path / ".env"
     config.write_text(
         "CHOPPER_INDENT=from_file\n"
@@ -102,18 +113,24 @@ def test_config_loads_only_chopper_values_without_overriding_environment(
     assert "UNRELATED_SETTING" not in os.environ
 
 
-def test_reverse_sync_preserves_crlf_and_non_ascii_content(tmp_path):
+def test_reverse_sync_preserves_crlf_and_non_ascii_content(
+    tmp_path: Path,
+) -> None:
     chopper_dir, types = make_dirs(tmp_path)
     source = chopper_dir / "style.chopper.html"
     source.write_bytes(
-        ('<style chopper:file="style.css">\n.café { color: green; }\n</style>\n')
+        (
+            '<style chopper:file="style.css">\n.café { color: green; }\n</style>\n'
+        )
         .replace("\n", "\r\n")
         .encode("utf-8")
     )
     destination = tmp_path / "css" / "style.css"
 
     assert chop(str(source), types, CommentType.NONE, warn=False)
-    assert destination.read_text(encoding="utf-8") == ".café { color: green; }\n"
+    assert (
+        destination.read_text(encoding="utf-8") == ".café { color: green; }\n"
+    )
 
     destination.write_text(".café { color: red; }\n", encoding="utf-8")
     with patch("chopper.chopper.click.prompt", return_value="y"):

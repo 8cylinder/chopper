@@ -3,6 +3,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import click
 from rich.markup import escape
@@ -30,12 +31,27 @@ from .completions import (
     print_install_message,
 )
 from .constants import CONFIG_FILE_NAMES, Comment, parse_comment_overrides
-from .output import console, error_console
-
-__version__ = importlib.metadata.version("chopper")
+from .output import configure_output, console, error_console
 
 
-def print_debug_info(locals_dict: dict[str, str | bool | Path | CommentType]) -> None:
+class _HelpOptions:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+        context_settings = dict(kwargs.pop("context_settings", {}) or {})
+        context_settings.setdefault("help_option_names", ["-h", "--help"])
+        super().__init__(
+            *args,
+            context_settings=context_settings,  # ty: ignore[unknown-argument]
+            **kwargs,
+        )
+
+
+class AppCommand(_HelpOptions, click.Command):
+    """Click command with consistent help options."""
+
+
+def print_debug_info(
+    locals_dict: dict[str, str | bool | Path | CommentType],
+) -> None:
     """Print debug information about locals and environment variables."""
     console.print()
     console.print("[bold]Locals:[/]")
@@ -68,11 +84,15 @@ def validate_command_flags(update: bool, warn: bool, watch: bool) -> None:
         sys.exit(1)
 
     if update and watch:
-        error_console.print("[red]Error: --update cannot be used with --watch[/]")
+        error_console.print(
+            "[red]Error: --update cannot be used with --watch[/]"
+        )
         sys.exit(1)
 
 
-def print_config_path(ctx: click.Context, param: click.Parameter, value: bool) -> None:
+def print_config_path(
+    ctx: click.Context, param: click.Parameter, value: bool
+) -> None:
     """Print the discovered configuration file path and exit."""
     if not value or ctx.resilient_parsing:
         return
@@ -85,7 +105,7 @@ def print_config_path(ctx: click.Context, param: click.Parameter, value: bool) -
             f"(searched upward from {Path.cwd()} for: {searched})"
         )
 
-    console.print(escape(str(config)), highlight=False, soft_wrap=True)
+    click.echo(str(config))
     ctx.exit()
 
 
@@ -97,15 +117,21 @@ def install_completions(
         return
 
     try:
-        path = install_bash_completion(ctx.command)
+        path = install_bash_completion(
+            ctx.command,
+            ctx.info_name or "chopper",
+            importlib.metadata.version("chopper"),
+        )
     except OSError as exc:
-        raise click.ClickException(f"Could not write completion script: {exc}") from exc
+        raise click.ClickException(
+            f"Could not write completion script: {exc}"
+        ) from exc
 
     print_install_message(path)
 
     warning = bash_version_warning()
     if warning is not None:
-        error_console.print(f"[yellow]{escape(warning)}[/]", soft_wrap=True)
+        click.echo(warning, err=True)
 
     ctx.exit()
 
@@ -217,7 +243,9 @@ class ChopEventHandler(FileSystemEventHandler):
         self.comment_overrides = comment_overrides
         self._last_processed: dict[str, float] = {}
         self._output_roots = [
-            Path(value).resolve(strict=False) for value in types.values() if value
+            Path(value).resolve(strict=False)
+            for value in types.values()
+            if value
         ]
 
     def _is_generated_path(self, path: Path) -> bool:
@@ -283,7 +311,11 @@ CONTEXT_SETTINGS = {
 }
 
 
-@click.command(context_settings=CONTEXT_SETTINGS)
+@click.command(
+    name="chopper",
+    cls=AppCommand,
+    context_settings=CONTEXT_SETTINGS,
+)
 @click.argument(
     "source",
     envvar="CHOPPER_SOURCE_DIR",
@@ -340,6 +372,14 @@ CONTEXT_SETTINGS = {
 )
 @click.option("--debug", is_flag=True, help="Print debug information.")
 @click.option(
+    "--color",
+    "color_mode",
+    type=click.Choice(["auto", "always", "never"], case_sensitive=False),
+    default="auto",
+    show_default=True,
+    help="Control colored output.",
+)
+@click.option(
     "--config",
     is_flag=True,
     is_eager=True,
@@ -355,17 +395,20 @@ CONTEXT_SETTINGS = {
     callback=install_completions,
     help="Write bash completions for chopper and exit.",
 )
-@click.version_option(__version__)
+@click.version_option(package_name="chopper", prog_name="chopper")
+@click.pass_context
 def main(
-    source: str,
-    script_dir: str,
-    style_dir: str,
-    html_dir: str,
+    ctx: click.Context,
+    source: Path,
+    script_dir: Path | None,
+    style_dir: Path | None,
+    html_dir: Path | None,
     comments: CommentType,
     warn: bool,
     watch: bool,
     update: bool,
     debug: bool,
+    color_mode: str,
 ) -> None:
     """Chop files into their separate types, style, script and html.
 
@@ -398,6 +441,14 @@ def main(
     Use --config to print the configuration file path and exit.
     Use --completions to install bash completions and exit.
     """
+    configure_output(color_mode)
+    if color_mode == "always":
+        ctx.color = True
+    elif color_mode == "never":
+        ctx.color = False
+    else:
+        ctx.color = None
+
     if debug:
         print_debug_info(locals())
 
@@ -408,13 +459,12 @@ def main(
         parse_comment_overrides(override_raw) if override_raw else None
     )
 
-    source_path = Path(source)
-    chopper_files = get_chopper_files(source_path)
+    chopper_files = get_chopper_files(source)
 
     types = {
-        "script": script_dir or "",
-        "style": style_dir or "",
-        "chop": html_dir or "",
+        "script": str(script_dir) if script_dir else "",
+        "style": str(style_dir) if style_dir else "",
+        "chop": str(html_dir) if html_dir else "",
     }
 
     try:
@@ -439,7 +489,7 @@ def main(
 
     if watch:
         start_watch_mode(
-            source,
+            str(source),
             types,
             comments,
             comment_overrides=comment_overrides,

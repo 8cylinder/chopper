@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -29,7 +30,7 @@ from chopper.cli import main
 class TestReverseSyncFunctionality:
     """Test suite for --warn --update functionality."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Create temporary directory structure for each test."""
         self.temp_dir = Path(tempfile.mkdtemp())
         self.chopper_dir = self.temp_dir / "chopper"
@@ -38,10 +39,15 @@ class TestReverseSyncFunctionality:
         self.html_dir = self.temp_dir / "views"
 
         # Create directories
-        for dir_path in [self.chopper_dir, self.css_dir, self.js_dir, self.html_dir]:
+        for dir_path in [
+            self.chopper_dir,
+            self.css_dir,
+            self.js_dir,
+            self.html_dir,
+        ]:
             dir_path.mkdir(parents=True)
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         """Clean up temporary directory after each test."""
         if self.temp_dir.exists():
             shutil.rmtree(self.temp_dir)
@@ -103,7 +109,9 @@ document.addEventListener("DOMContentLoaded", function() {
             str(chopper_file), types, CommentType.NONE, warn=warn, update=update
         )
 
-    def modify_destination_file(self, relative_path: str, new_content: str) -> Path:
+    def modify_destination_file(
+        self, relative_path: str, new_content: str
+    ) -> Path:
         """
         Helper to modify a destination file.
 
@@ -130,13 +138,15 @@ document.addEventListener("DOMContentLoaded", function() {
 class TestBasicUpdateFlow(TestReverseSyncFunctionality):
     """Test basic update flow scenarios."""
 
-    def test_basic_update_flow_css(self):
+    def test_basic_update_flow_css(self) -> None:
         """Test basic --warn --update with CSS changes and user saying 'y'."""
         # Create chopper file
         chopper_file = self.create_basic_chopper_file()
 
         # Run chopper to generate initial files
-        success = self.run_chopper_command(chopper_file, warn=False, update=False)
+        success = self.run_chopper_command(
+            chopper_file, warn=False, update=False
+        )
         assert success, "Initial chopper run should succeed"
 
         # Verify CSS file was created
@@ -154,7 +164,9 @@ class TestBasicUpdateFlow(TestReverseSyncFunctionality):
         # Mock user input to accept the update
         with patch("chopper.chopper.click.prompt", return_value="y"):
             # Run chopper in warn+update mode
-            success = self.run_chopper_command(chopper_file, warn=True, update=True)
+            success = self.run_chopper_command(
+                chopper_file, warn=True, update=True
+            )
             # Note: This should return False because warn mode found differences
             # but the update functionality should have worked
 
@@ -170,7 +182,7 @@ class TestBasicUpdateFlow(TestReverseSyncFunctionality):
             "Chopper file should contain new border"
         )
 
-    def test_basic_update_flow_js(self):
+    def test_basic_update_flow_js(self) -> None:
         """Test basic --warn --update with JavaScript changes."""
         chopper_file = self.create_basic_chopper_file()
 
@@ -200,7 +212,7 @@ function initHeroAnimations() {
         assert "initHeroAnimations" in updated_content
         assert "additional logging" in updated_content
 
-    def test_basic_update_flow_html(self):
+    def test_basic_update_flow_html(self) -> None:
         """Test basic --warn --update with HTML changes."""
         chopper_file = self.create_basic_chopper_file()
 
@@ -230,7 +242,7 @@ function initHeroAnimations() {
 class TestUserDecisions(TestReverseSyncFunctionality):
     """Test different user decision scenarios."""
 
-    def test_user_declines_update(self):
+    def test_user_declines_update(self) -> None:
         """Test --warn --update with user saying 'n'."""
         chopper_file = self.create_basic_chopper_file()
         original_content = chopper_file.read_text()
@@ -242,14 +254,16 @@ class TestUserDecisions(TestReverseSyncFunctionality):
 
         # Mock user input to decline update
         with patch("chopper.chopper.click.prompt", return_value="n"):
-            success = self.run_chopper_command(chopper_file, warn=True, update=True)
+            success = self.run_chopper_command(
+                chopper_file, warn=True, update=True
+            )
             assert not success, "Should return False when files differ"
 
         # Verify chopper file was NOT modified
         assert chopper_file.read_text() == original_content
         assert "background: green" not in chopper_file.read_text()
 
-    def test_user_cancels_operation(self):
+    def test_user_cancels_operation(self) -> None:
         """Test --warn --update with user saying 'c'."""
         chopper_file = self.create_basic_chopper_file()
         original_content = chopper_file.read_text()
@@ -264,7 +278,9 @@ class TestUserDecisions(TestReverseSyncFunctionality):
         js_file.write_text("console.log('CANCELLED TEST');")
 
         # Mock user input to cancel on first prompt
-        from chopper.chopper import OperationCancelled as CurrentOperationCancelled
+        from chopper.chopper import (
+            OperationCancelled as CurrentOperationCancelled,
+        )
 
         with (
             patch("chopper.chopper.click.prompt", return_value="c"),
@@ -282,7 +298,7 @@ class TestUserDecisions(TestReverseSyncFunctionality):
 class TestMultipleSections(TestReverseSyncFunctionality):
     """Test updating specific sections when chopper file has multiple tags."""
 
-    def test_update_only_css_section(self):
+    def test_update_only_css_section(self) -> None:
         """Test that only CSS section is updated when only CSS file changes."""
         chopper_file = self.create_basic_chopper_file()
 
@@ -307,7 +323,7 @@ class TestMultipleSections(TestReverseSyncFunctionality):
         assert 'console.log("Hero component loaded");' in updated_content
         assert "<h1>Welcome</h1>" in updated_content
 
-    def test_update_multiple_sections_sequentially(self):
+    def test_update_multiple_sections_sequentially(self) -> None:
         """Test updating multiple sections with different user decisions."""
         chopper_file = self.create_basic_chopper_file()
 
@@ -338,7 +354,7 @@ class TestMultipleSections(TestReverseSyncFunctionality):
 class TestPositionBasedReplacement(TestReverseSyncFunctionality):
     """Test that content replacement uses exact parser positions."""
 
-    def test_complex_nested_structure(self):
+    def test_complex_nested_structure(self) -> None:
         """Test precise replacement in complex nested HTML structure."""
         complex_content = """<!DOCTYPE html>
 <html>
@@ -410,11 +426,13 @@ class TestPositionBasedReplacement(TestReverseSyncFunctionality):
         # Other sections should remain unchanged
         assert "function initHeader()" in updated_content
         assert '<a href="/">Home</a>' in updated_content
-        assert "background: black" in updated_content  # Second style section unchanged
+        assert (
+            "background: black" in updated_content
+        )  # Second style section unchanged
         assert "<!DOCTYPE html>" in updated_content  # HTML structure preserved
         assert "</html>" in updated_content
 
-    def test_preserve_html_structure_and_attributes(self):
+    def test_preserve_html_structure_and_attributes(self) -> None:
         """Test that HTML tag attributes and structure are preserved."""
         content_with_attrs = """<style chopper:file="styled.css" data-test="css-section" id="main-styles">
 .test {
@@ -461,7 +479,7 @@ console.log("test");
 class TestErrorHandling(TestReverseSyncFunctionality):
     """Test error handling scenarios."""
 
-    def test_missing_destination_files(self):
+    def test_missing_destination_files(self) -> None:
         """Test handling when destination files don't exist."""
         # Create chopper file
         chopper_file = self.create_basic_chopper_file()
@@ -471,18 +489,26 @@ class TestErrorHandling(TestReverseSyncFunctionality):
         # Should handle gracefully and report files don't exist
         success = self.run_chopper_command(chopper_file, warn=True, update=True)
 
-        assert not success, "Should report differences when destinations are missing"
+        assert not success, (
+            "Should report differences when destinations are missing"
+        )
 
         # Verify destination files were not created in warn+update mode
         css_file = self.css_dir / "components" / "hero.css"
         js_file = self.js_dir / "components" / "hero.js"
         html_file = self.html_dir / "components" / "hero.html"
 
-        assert not css_file.exists(), "Should not create CSS file in warn+update mode"
-        assert not js_file.exists(), "Should not create JS file in warn+update mode"
-        assert not html_file.exists(), "Should not create HTML file in warn+update mode"
+        assert not css_file.exists(), (
+            "Should not create CSS file in warn+update mode"
+        )
+        assert not js_file.exists(), (
+            "Should not create JS file in warn+update mode"
+        )
+        assert not html_file.exists(), (
+            "Should not create HTML file in warn+update mode"
+        )
 
-    def test_permission_errors(self):
+    def test_permission_errors(self) -> None:
         """Test handling file permission errors."""
 
         if hasattr(os, "getuid") and os.getuid() == 0:
@@ -490,12 +516,16 @@ class TestErrorHandling(TestReverseSyncFunctionality):
 
         # Create chopper file and generate initial files
         chopper_file = self.create_basic_chopper_file()
-        success = self.run_chopper_command(chopper_file, warn=False, update=False)
+        success = self.run_chopper_command(
+            chopper_file, warn=False, update=False
+        )
         assert success, "Initial chopper run should succeed"
 
         # Modify destination file
         css_file = self.css_dir / "components" / "hero.css"
-        self.modify_destination_file("components/hero.css", ".hero { color: red; }")
+        self.modify_destination_file(
+            "components/hero.css", ".hero { color: red; }"
+        )
 
         # Make destination file unreadable
         original_mode = css_file.stat().st_mode
@@ -520,7 +550,7 @@ class TestErrorHandling(TestReverseSyncFunctionality):
 class TestCLIIntegration(TestReverseSyncFunctionality):
     """Test CLI flag integration."""
 
-    def test_update_requires_warn_flag(self):
+    def test_update_requires_warn_flag(self) -> None:
         """Test that --update requires --warn flag."""
         # Create a test chopper file
         chopper_file = self.chopper_dir / "test.chopper.html"
@@ -546,12 +576,14 @@ class TestCLIIntegration(TestReverseSyncFunctionality):
         )
 
         # Should exit with error code 1
-        assert result.exit_code == 1, "Should fail when --update used without --warn"
+        assert result.exit_code == 1, (
+            "Should fail when --update used without --warn"
+        )
         assert "Error: --update requires --warn flag" in result.output, (
             f"Should show error message. Output: {result.output}"
         )
 
-    def test_update_conflicts_with_watch(self):
+    def test_update_conflicts_with_watch(self) -> None:
         """Test that --update cannot be used with --watch."""
         # Create a test chopper file
         chopper_file = self.chopper_dir / "test.chopper.html"
@@ -589,7 +621,7 @@ class TestCLIIntegration(TestReverseSyncFunctionality):
 class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
     """Test that dynamically inserted comments are stripped during --update."""
 
-    def _get_chop_and_comment_type(self):
+    def _get_chop_and_comment_type(self) -> tuple[Any, Any]:
         """Import chop and CommentType fresh to handle module reloads.
 
         Other tests may reload the chopper module, which creates new enum
@@ -600,7 +632,7 @@ class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
 
         return chop, CommentType
 
-    def test_server_comments_stripped_on_update(self):
+    def test_server_comments_stripped_on_update(self) -> None:
         """Test that server-style comments are not written back to chopper file."""
         chop, CommentType = self._get_chop_and_comment_type()
         content = """<style chopper:file="test.css">
@@ -608,11 +640,19 @@ class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
     color: blue;
 }
 </style>"""
-        chopper_file = self.create_test_chopper_file("test.chopper.html", content)
+        chopper_file = self.create_test_chopper_file(
+            "test.chopper.html", content
+        )
 
         # Run chopper with server comments to generate files
         types = self.get_types_dict()
-        chop(str(chopper_file), types, CommentType.SERVER, warn=False, update=False)
+        chop(
+            str(chopper_file),
+            types,
+            CommentType.SERVER,
+            warn=False,
+            update=False,
+        )
 
         # Verify CSS file was created with comment
         css_file = self.css_dir / "test.css"
@@ -629,7 +669,13 @@ class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
 
         # Run with --update and accept
         with patch("chopper.chopper.click.prompt", return_value="y"):
-            chop(str(chopper_file), types, CommentType.SERVER, warn=True, update=True)
+            chop(
+                str(chopper_file),
+                types,
+                CommentType.SERVER,
+                warn=True,
+                update=True,
+            )
 
         # Verify chopper file was updated WITHOUT the comment
         updated_content = chopper_file.read_text()
@@ -641,7 +687,7 @@ class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
             "Path arrow from comment should NOT be in chopper file"
         )
 
-    def test_client_comments_stripped_on_update(self):
+    def test_client_comments_stripped_on_update(self) -> None:
         """Test that client-style comments are not written back to chopper file."""
         chop, CommentType = self._get_chop_and_comment_type()
         content = """<style chopper:file="test.css">
@@ -649,11 +695,19 @@ class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
     color: green;
 }
 </style>"""
-        chopper_file = self.create_test_chopper_file("test.chopper.html", content)
+        chopper_file = self.create_test_chopper_file(
+            "test.chopper.html", content
+        )
 
         # Run chopper with client comments to generate files
         types = self.get_types_dict()
-        chop(str(chopper_file), types, CommentType.CLIENT, warn=False, update=False)
+        chop(
+            str(chopper_file),
+            types,
+            CommentType.CLIENT,
+            warn=False,
+            update=False,
+        )
 
         # Verify CSS file was created with comment
         css_file = self.css_dir / "test.css"
@@ -666,7 +720,13 @@ class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
 
         # Run with --update and accept
         with patch("chopper.chopper.click.prompt", return_value="y"):
-            chop(str(chopper_file), types, CommentType.CLIENT, warn=True, update=True)
+            chop(
+                str(chopper_file),
+                types,
+                CommentType.CLIENT,
+                warn=True,
+                update=True,
+            )
 
         # Verify chopper file was updated WITHOUT the comment
         updated_content = chopper_file.read_text()
@@ -675,17 +735,25 @@ class TestCommentStrippingOnUpdate(TestReverseSyncFunctionality):
             "Path arrow from comment should NOT be in chopper file"
         )
 
-    def test_js_comments_stripped_on_update(self):
+    def test_js_comments_stripped_on_update(self) -> None:
         """Test that JS single-line comments are stripped on update."""
         chop, CommentType = self._get_chop_and_comment_type()
         content = """<script chopper:file="test.js">
 console.log("hello");
 </script>"""
-        chopper_file = self.create_test_chopper_file("test.chopper.html", content)
+        chopper_file = self.create_test_chopper_file(
+            "test.chopper.html", content
+        )
 
         # Run chopper with server comments
         types = self.get_types_dict()
-        chop(str(chopper_file), types, CommentType.SERVER, warn=False, update=False)
+        chop(
+            str(chopper_file),
+            types,
+            CommentType.SERVER,
+            warn=False,
+            update=False,
+        )
 
         # Verify JS file was created with comment
         js_file = self.js_dir / "test.js"
@@ -694,32 +762,52 @@ console.log("hello");
         assert "->" in js_content, "JS should contain path arrow in comment"
 
         # Modify the JS file (keeping the comment)
-        modified_js = js_content.replace('console.log("hello")', 'console.log("world")')
+        modified_js = js_content.replace(
+            'console.log("hello")', 'console.log("world")'
+        )
         js_file.write_text(modified_js)
 
         # Run with --update and accept
         with patch("chopper.chopper.click.prompt", return_value="y"):
-            chop(str(chopper_file), types, CommentType.SERVER, warn=True, update=True)
+            chop(
+                str(chopper_file),
+                types,
+                CommentType.SERVER,
+                warn=True,
+                update=True,
+            )
 
         # Verify chopper file was updated WITHOUT the comment
         updated_content = chopper_file.read_text()
-        assert 'console.log("world")' in updated_content, "Content should be updated"
-        assert "// " not in updated_content, "JS comment should NOT be in chopper file"
+        assert 'console.log("world")' in updated_content, (
+            "Content should be updated"
+        )
+        assert "// " not in updated_content, (
+            "JS comment should NOT be in chopper file"
+        )
         assert "->" not in updated_content, (
             "Path arrow from comment should NOT be in chopper file"
         )
 
-    def test_html_comments_stripped_on_update(self):
+    def test_html_comments_stripped_on_update(self) -> None:
         """Test that HTML comments are stripped on update."""
         chop, CommentType = self._get_chop_and_comment_type()
         content = """<chop chopper:file="test.html">
 <div>Hello</div>
 </chop>"""
-        chopper_file = self.create_test_chopper_file("test.chopper.html", content)
+        chopper_file = self.create_test_chopper_file(
+            "test.chopper.html", content
+        )
 
         # Run chopper with client comments (HTML uses <!-- --> for client)
         types = self.get_types_dict()
-        chop(str(chopper_file), types, CommentType.CLIENT, warn=False, update=False)
+        chop(
+            str(chopper_file),
+            types,
+            CommentType.CLIENT,
+            warn=False,
+            update=False,
+        )
 
         # Verify HTML file was created with comment
         html_file = self.html_dir / "test.html"
@@ -729,16 +817,26 @@ console.log("hello");
         )
 
         # Modify the HTML file (keeping the comment)
-        modified_html = html_content.replace("<div>Hello</div>", "<div>Goodbye</div>")
+        modified_html = html_content.replace(
+            "<div>Hello</div>", "<div>Goodbye</div>"
+        )
         html_file.write_text(modified_html)
 
         # Run with --update and accept
         with patch("chopper.chopper.click.prompt", return_value="y"):
-            chop(str(chopper_file), types, CommentType.CLIENT, warn=True, update=True)
+            chop(
+                str(chopper_file),
+                types,
+                CommentType.CLIENT,
+                warn=True,
+                update=True,
+            )
 
         # Verify chopper file was updated WITHOUT the comment
         updated_content = chopper_file.read_text()
-        assert "<div>Goodbye</div>" in updated_content, "Content should be updated"
+        assert "<div>Goodbye</div>" in updated_content, (
+            "Content should be updated"
+        )
         assert "<!--" not in updated_content, (
             "HTML comment should NOT be in chopper file"
         )
@@ -746,17 +844,25 @@ console.log("hello");
             "Path arrow from comment should NOT be in chopper file"
         )
 
-    def test_twig_comments_stripped_on_update(self):
+    def test_twig_comments_stripped_on_update(self) -> None:
         """Test that Twig server comments are stripped on update."""
         chop, CommentType = self._get_chop_and_comment_type()
         content = """<chop chopper:file="test.twig">
 <div>{{ variable }}</div>
 </chop>"""
-        chopper_file = self.create_test_chopper_file("test.chopper.html", content)
+        chopper_file = self.create_test_chopper_file(
+            "test.chopper.html", content
+        )
 
         # Run chopper with server comments (Twig uses {# #} for server)
         types = self.get_types_dict()
-        chop(str(chopper_file), types, CommentType.SERVER, warn=False, update=False)
+        chop(
+            str(chopper_file),
+            types,
+            CommentType.SERVER,
+            warn=False,
+            update=False,
+        )
 
         # Verify Twig file was created with comment
         twig_file = self.html_dir / "test.twig"
@@ -766,22 +872,32 @@ console.log("hello");
         )
 
         # Modify the Twig file (keeping the comment)
-        modified_twig = twig_content.replace("{{ variable }}", "{{ other_var }}")
+        modified_twig = twig_content.replace(
+            "{{ variable }}", "{{ other_var }}"
+        )
         twig_file.write_text(modified_twig)
 
         # Run with --update and accept
         with patch("chopper.chopper.click.prompt", return_value="y"):
-            chop(str(chopper_file), types, CommentType.SERVER, warn=True, update=True)
+            chop(
+                str(chopper_file),
+                types,
+                CommentType.SERVER,
+                warn=True,
+                update=True,
+            )
 
         # Verify chopper file was updated WITHOUT the comment
         updated_content = chopper_file.read_text()
         assert "{{ other_var }}" in updated_content, "Content should be updated"
-        assert "{#" not in updated_content, "Twig comment should NOT be in chopper file"
+        assert "{#" not in updated_content, (
+            "Twig comment should NOT be in chopper file"
+        )
         assert "->" not in updated_content, (
             "Path arrow from comment should NOT be in chopper file"
         )
 
-    def test_no_comment_mode_unchanged(self):
+    def test_no_comment_mode_unchanged(self) -> None:
         """Test that update works correctly when comments are disabled."""
         chop, CommentType = self._get_chop_and_comment_type()
         content = """<style chopper:file="test.css">
@@ -789,11 +905,15 @@ console.log("hello");
     color: blue;
 }
 </style>"""
-        chopper_file = self.create_test_chopper_file("test.chopper.html", content)
+        chopper_file = self.create_test_chopper_file(
+            "test.chopper.html", content
+        )
 
         # Run chopper with no comments
         types = self.get_types_dict()
-        chop(str(chopper_file), types, CommentType.NONE, warn=False, update=False)
+        chop(
+            str(chopper_file), types, CommentType.NONE, warn=False, update=False
+        )
 
         # Verify CSS file was created without comment
         css_file = self.css_dir / "test.css"
@@ -806,7 +926,13 @@ console.log("hello");
 
         # Run with --update and accept
         with patch("chopper.chopper.click.prompt", return_value="y"):
-            chop(str(chopper_file), types, CommentType.NONE, warn=True, update=True)
+            chop(
+                str(chopper_file),
+                types,
+                CommentType.NONE,
+                warn=True,
+                update=True,
+            )
 
         # Verify chopper file was updated correctly
         updated_content = chopper_file.read_text()

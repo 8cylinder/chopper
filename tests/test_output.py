@@ -1,9 +1,13 @@
 """Tests for Rich-based command output."""
 
+import pytest
+
 from chopper.chopper import Action, print_action, show_error, show_warning
 
 
-def test_action_output_has_no_ansi_when_redirected(capsys):
+def test_action_output_has_no_ansi_when_redirected(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     print_action(Action.WRITE, "styles/main.css")
 
     captured = capsys.readouterr()
@@ -13,7 +17,9 @@ def test_action_output_has_no_ansi_when_redirected(capsys):
     assert captured.err == ""
 
 
-def test_dynamic_values_are_not_treated_as_markup(capsys):
+def test_dynamic_values_are_not_treated_as_markup(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     show_error(Action.WRITE, "a[b].css", "invalid [value] here")
     show_warning("check [this] path")
 

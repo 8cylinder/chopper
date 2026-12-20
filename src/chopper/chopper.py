@@ -52,26 +52,42 @@ def resolve_output_path(
         try:
             base_resolved = Path(base_path).resolve(strict=True)
         except FileNotFoundError:
-            return False, None, "Output base is not a directory or does not exist"
+            return (
+                False,
+                None,
+                "Output base is not a directory or does not exist",
+            )
         if not base_resolved.is_dir():
             return False, None, "Output path is not a directory"
 
         normalized_path = file_path.replace("\\", "/")
         requested = Path(normalized_path)
         if requested.is_absolute():
-            return False, None, f"Path '{file_path}' is outside allowed directory"
+            return (
+                False,
+                None,
+                f"Path '{file_path}' is outside allowed directory",
+            )
 
         normalized = Path(os.path.normpath(base_resolved / requested))
         try:
             relative = normalized.relative_to(base_resolved)
         except ValueError:
-            return False, None, f"Path '{file_path}' is outside allowed directory"
+            return (
+                False,
+                None,
+                f"Path '{file_path}' is outside allowed directory",
+            )
 
         current = base_resolved
         for part in relative.parts:
             current /= part
             if current.is_symlink():
-                return False, None, f"Path '{file_path}' may not use symbolic links"
+                return (
+                    False,
+                    None,
+                    f"Path '{file_path}' may not use symbolic links",
+                )
     except (ValueError, OSError):
         return False, None, f"Invalid output path '{file_path}'"
 
@@ -362,7 +378,9 @@ class ChopperParser(HTMLParser):
         return line, column
 
     @override
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+    def handle_starttag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
         if tag not in self.tags:
             return
 
@@ -380,7 +398,9 @@ class ChopperParser(HTMLParser):
             return
         if len(file_values) > 1:
             line, _column = self.getpos()
-            self.errors.append(f"Duplicate chopper:file attribute at line {line}")
+            self.errors.append(
+                f"Duplicate chopper:file attribute at line {line}"
+            )
             return
 
         self._open_block = _OpenBlock(
@@ -437,10 +457,14 @@ class ChopperParser(HTMLParser):
 def find_chopper_files(source: Path) -> list[str]:
     """Find all the chopper files in the source directory."""
     if not source.exists():
-        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(source))
+        raise FileNotFoundError(
+            errno.ENOENT, os.strerror(errno.ENOENT), str(source)
+        )
 
     if not source.is_dir():
-        raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(source))
+        raise NotADirectoryError(
+            errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(source)
+        )
 
     chopper_files = []
 
@@ -538,7 +562,11 @@ def _default_file_mode() -> int:
 def atomic_write_text(path: Path, content: str) -> None:
     """Atomically replace a UTF-8 text file in its destination directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else _default_file_mode()
+    mode = (
+        stat.S_IMODE(path.stat().st_mode)
+        if path.exists()
+        else _default_file_mode()
+    )
     descriptor, temporary_name = tempfile.mkstemp(
         dir=path.parent,
         prefix=f".{path.name}.",
@@ -610,7 +638,9 @@ def update_chopper_section(
         start_index = _position_to_index(original_content, block.start)
         end_index = _position_to_index(original_content, block.end)
     except ValueError as error:
-        show_error(Action.WRITE, str(source_file), f"Could not update source: {error}")
+        show_error(
+            Action.WRITE, str(source_file), f"Could not update source: {error}"
+        )
         return False
     if end_index < start_index:
         show_error(
@@ -645,7 +675,9 @@ def update_chopper_section(
     try:
         atomic_write_text(source_file, updated_content)
     except (OSError, UnicodeError) as error:
-        show_error(Action.WRITE, str(source_file), f"Could not update source: {error}")
+        show_error(
+            Action.WRITE, str(source_file), f"Could not update source: {error}"
+        )
         return False
 
     return True
@@ -701,7 +733,10 @@ def _prepare_blocks(
             show_warning(f'Magic vars no longer work: "{block.path}".')
 
         if comments in (CommentType.CLIENT, CommentType.SERVER):
-            if comment_overrides is not None and block.file_type in comment_overrides:
+            if (
+                comment_overrides is not None
+                and block.file_type in comment_overrides
+            ):
                 comment_style = comment_overrides.get(block.file_type)
             elif comments == CommentType.CLIENT:
                 comment_style = comment_cs_styles.get(block.file_type)
@@ -738,7 +773,9 @@ def chop(
     """Chop up the source file into the blocks defined by the chopper tags."""
     source_path = Path(source)
     if source_path.is_symlink():
-        show_error(Action.CHOP, source, "Source file may not be a symbolic link.")
+        show_error(
+            Action.CHOP, source, "Source file may not be a symbolic link."
+        )
         return ERROR
 
     try:
@@ -800,7 +837,9 @@ def chop(
                 )
                 return ERROR
             except OSError as error:
-                show_error(Action.CHOP, source, f"Could not read source: {error}")
+                show_error(
+                    Action.CHOP, source, f"Could not read source: {error}"
+                )
                 return ERROR
 
             source_html = normalize_newlines(raw_source)
@@ -872,7 +911,9 @@ def ensure_parent_directory_exists(file_path: Path) -> bool:
             return True
         except OSError as e:
             show_error(
-                Action.DIR, str(file_path.parent), f"Cannot create directory: {e}"
+                Action.DIR,
+                str(file_path.parent),
+                f"Cannot create directory: {e}",
             )
             return False
     return True
@@ -916,10 +957,14 @@ def write_chopped_block(
 
     partial_file = block.resolved_dest
     if partial_file is None:
-        is_valid, partial_file, error_msg = validate_and_resolve_output_path(block)
+        is_valid, partial_file, error_msg = validate_and_resolve_output_path(
+            block
+        )
         if not is_valid or partial_file is None:
             show_error(Action.WRITE, block.source_file, error_msg)
-            log.chopped.append(Chopped(Action.MISSMATCH, Path(block.path), error_msg))
+            log.chopped.append(
+                Chopped(Action.MISSMATCH, Path(block.path), error_msg)
+            )
             return ERROR, False
 
     exists = partial_file.exists()
@@ -939,7 +984,9 @@ def write_chopped_block(
         try:
             atomic_write_text(partial_file, content)
         except (OSError, UnicodeError) as error:
-            show_error(Action.WRITE, block.source_file, f"Write failed: {error}")
+            show_error(
+                Action.WRITE, block.source_file, f"Write failed: {error}"
+            )
             return ERROR, False
         print_action(Action.NEW, partial_file, last=last)
         return SUCCESS, False
@@ -962,7 +1009,9 @@ def write_chopped_block(
         )
         return ERROR, False
     except OSError as error:
-        show_error(Action.WRITE, partial_file, f"Could not read destination: {error}")
+        show_error(
+            Action.WRITE, partial_file, f"Could not read destination: {error}"
+        )
         return ERROR, False
 
     if current_contents == content:
@@ -982,7 +1031,9 @@ def write_chopped_block(
         try:
             atomic_write_text(partial_file, content)
         except (OSError, UnicodeError) as error:
-            show_error(Action.WRITE, block.source_file, f"Write failed: {error}")
+            show_error(
+                Action.WRITE, block.source_file, f"Write failed: {error}"
+            )
             return ERROR, False
         print_action(Action.WRITE, partial_file, last=last)
         return SUCCESS, False
