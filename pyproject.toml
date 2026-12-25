@@ -42,7 +42,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.8",
     "sphinx>=9",
-    "sphinx-click>=6",
+    "sphinx-click>=6.3.0",
     "ty>=1.5.0",
 ]
 
